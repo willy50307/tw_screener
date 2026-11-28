@@ -222,7 +222,7 @@ let qKMode = (() => { try { return localStorage.getItem("qKMode") || "line"; } c
 let qKMode5 = (() => { try { return localStorage.getItem("qKMode5") || "5"; } catch(e) { return "5"; } })();
 const qKM = i => i < Q_N ? qKMode5 : qKMode;
 const Q_KMODES = [["line", "走勢"], ["1", "1分K"], ["5", "5分K"], ["60", "60分K"], ["D", "日K"], ["W", "週K"], ["M", "月K"]];
-const Q_HIST = ["60", "D", "W", "M"];
+const Q_HIST = ["5", "60", "D", "W", "M"];   // 5分K 也接歷史：先看最近 5 個交易日
 const qHistCache = {};   // "查詢字串|週期" -> {t, bars, last_date, note, error, loading}
 function qHistGet(q, tf){
   const k = q + "|" + tf, h = qHistCache[k];
@@ -241,9 +241,9 @@ function qMergeToday(hist, today, tf, lastDate){
   if (today[0][0] % 86400 >= 14 * 3600) {   // 夜盤（15:00 開始）算下一個交易日
     day += 86400; const wd = new Date(day * 1000).getUTCDay(); if (wd === 6) day += 2 * 86400; else if (wd === 0) day += 86400;
   }
-  if (tf === "60") {
-    const off = out.length ? out[out.length - 1][0] % 3600 : 0, by = {};
-    for (const b of today) { const k = b[0] - ((b[0] - off) % 3600 + 3600) % 3600; (by[k] = by[k] || []).push(b); }
+  if (tf === "60" || tf === "5") {
+    const P = tf === "5" ? 300 : 3600, off = out.length ? out[out.length - 1][0] % P : 0, by = {};
+    for (const b of today) { const k = b[0] - ((b[0] - off) % P + P) % P; (by[k] = by[k] || []).push(b); }
     const first = Math.min(...Object.keys(by).map(Number));
     return [...out.filter(b => b[0] < first), ...Object.keys(by).map(Number).sort((a, b) => a - b).map(k => { const x = agg(by[k]); x[0] = k; return x; })];
   }
@@ -273,6 +273,16 @@ document.addEventListener("click", e => {
   qCharts.forEach((c, k) => { if (c) { c.chart.remove(); qCharts[k] = null; } });   // 下一次更新（1 秒內）用新模式重畫
   if (qRep && !qRep.playing && qSub === "replay" && window.CUR_PAGE === "quote") qRepRender();
 });
+// 分K 最近 k 個交易日從第幾根開始（夜盤 15:00 起算下一個交易日，週五夜盤算下週一）
+function qLastDaysFrom(bars, k){
+  const key = t => { let d = Math.floor((t + 9 * 3600) / 86400); const wd = (d + 3) % 7; return d + (wd === 5 ? 2 : wd === 6 ? 1 : 0); };
+  let n = 0, prev = null;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const d = key(bars[i][0]);
+    if (d !== prev) { if (++n > k) return i + 1; prev = d; }
+  }
+  return 0;
+}
 // 1 分K 併成 N 分K：[秒,開,高,低,收,量]
 function qBarsN(bars, n){
   if (n <= 1) return bars;
@@ -290,7 +300,7 @@ function qChartDraw(i, code, ref, bars, histq){
   let c = qCharts[i];
   const qKMode = qKM(i);   // 這格用哪個模式（五格看盤跟看盤頁各記各的）
   if (c && (c.code !== code || c.mode !== qKMode)) { c.chart.remove(); c = qCharts[i] = null; }
-  const kline = qKMode !== "line", hist = Q_HIST.includes(qKMode), daily = hist && qKMode !== "60";
+  const kline = qKMode !== "line", hist = Q_HIST.includes(qKMode), daily = hist && qKMode !== "60" && qKMode !== "5";
   let h = null;
   if (hist) {
     h = qHistGet(histq || "code=" + encodeURIComponent(code), qKMode);
@@ -300,7 +310,7 @@ function qChartDraw(i, code, ref, bars, histq){
     const chart = LW.createChart(el, {width: el.clientWidth, height: el.clientHeight,
       layout: {background: {color: "#000"}, textColor: "#d1d4dc", fontSize: 10, attributionLogo: false, panes: {separatorColor: "#2a2e39"}},
       grid: {vertLines: {color: "#1e222d"}, horzLines: {color: "#1e222d"}},
-      rightPriceScale: {borderColor: "#2a2e39"}, timeScale: {borderColor: "#2a2e39", timeVisible: !daily, secondsVisible: false},
+      rightPriceScale: {borderColor: "#2a2e39"}, timeScale: {borderColor: "#2a2e39", timeVisible: !daily, secondsVisible: false, minBarSpacing: 0.1},   // 5分K 5 天（台指含夜盤上千根）在窄格子也放得下
       crosshair: {mode: 0}, localization: typeof TW_LOCALE !== "undefined" ? TW_LOCALE : undefined});
     // 價格軸只放當天最高到最低（上下留一點邊），走勢的起伏才看得清楚；昨收虛線不在範圍內就不顯示
     const price = kline   // K 棒：紅漲綠跌（台股習慣）
@@ -323,12 +333,13 @@ function qChartDraw(i, code, ref, bars, histq){
       const b = pr.time != null && c.bars.find(x => x[0] === pr.time);
       if (!b) { tip.style.display = "none"; return; }
       const r = c.ref, cl = qCls(b[4], r);
-      const when = daily ? new Date(b[0] * 1000).toISOString().slice(0, 10) : qHM(b[0]);
+      const when = daily ? new Date(b[0] * 1000).toISOString().slice(0, 10) : hist ? new Date(b[0] * 1000).toISOString().slice(5, 10) + " " + qHM(b[0]) : qHM(b[0]);
       tip.innerHTML = `<span class="k">${when}</span> <b class="${cl}">${qNum(b[4])}</b> <span class="${cl}">${qPct(b[4], r)}</span>` +
         ` <span style="color:#00c853">均 ${c.avgs[b[0]] ? c.avgs[b[0]].toFixed(2) : "–"}</span> <span class="k">量</span> ${b[5]}`;
       tip.style.display = "block";
     });
-    new ResizeObserver(() => chart.applyOptions({width: el.clientWidth, height: el.clientHeight})).observe(el);
+    let lastW = el.clientWidth;   // 格子原本藏起來（寬 0）時設的顯示範圍會跑掉：出現後再設一次
+    new ResizeObserver(() => { const w = el.clientWidth; chart.applyOptions({width: w, height: el.clientHeight}); if (lastW < 50 && w >= 50) c.fit(); lastW = w; }).observe(el);
   }
   c.note.textContent = !hist ? "" : h.loading && !(h.bars || []).length ? "載入歷史資料…" : h.error || h.note || "";
   if (ref && c.ref !== ref && !hist) {
@@ -349,11 +360,13 @@ function qChartDraw(i, code, ref, bars, histq){
                           {time: lo[0], position: "belowBar", color: "#29b6f6", shape: "arrowUp", size: 0.5, text: String(lo[3])}]
                           .sort((a, b) => a.time - b.time));
   }
-  if (bars.length !== c.n) {
-    if (hist && bars.length > 120) c.chart.timeScale().setVisibleLogicalRange({from: bars.length - 120, to: bars.length + 2});   // 歷史先看最近 120 根，可以往左拖
-    else if (!hist || !c.n) c.chart.timeScale().fitContent();
-    c.n = bars.length;
-  }
+  c.fit = (first) => {
+    const bs = c.bars, from = qKMode === "5" ? qLastDaysFrom(bs, 5) : bs.length - 120;   // 5分K 先看最近 5 個交易日，其他歷史先看最近 120 根，可以往左拖
+    const go = () => { if (hist && from > 0) c.chart.timeScale().setVisibleLogicalRange({from, to: bs.length + 2});
+                       else if (!hist || first) c.chart.timeScale().fitContent(); };
+    go(); requestAnimationFrame(go);   // 圖剛建好時設的範圍會被第一次排版蓋掉，下一格畫面再設一次
+  };
+  if (bars.length !== c.n) { c.fit(!c.n); c.n = bars.length; }
 }
 
 // ===== 錄影 =====

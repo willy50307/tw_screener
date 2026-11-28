@@ -452,7 +452,7 @@ def fut_hist():
     回傳 bars：[[台北時間秒數, 開, 高, 低, 收, 張／口]]"""
     import re
     import pandas as pd
-    from engine import SPECIAL, load_special, resample
+    from engine import SPECIAL, last_trading_days, load_special, resample
     tf = request.args.get("tf", "D")
     code, fut = request.args.get("code", ""), request.args.get("fut", "")
     note = ""
@@ -468,15 +468,19 @@ def fut_hist():
                 return jsonify(bars=[], error="這個期貨沒有歷史資料")
             code, note = spot, f"標的股票 {engine.names.get(spot, ('',))[0]}({spot}) 的走勢"
     try:
-        if tf == "60":
+        if tf in ("60", "5"):
             if code == "TX":
                 con = connect()
-                df = pd.read_sql("SELECT ts AS date, open, high, low, close, volume FROM intraday WHERE code='TX' AND tf='60' ORDER BY ts", con)
+                df = pd.read_sql("SELECT ts AS date, open, high, low, close, volume FROM intraday WHERE code='TX' AND tf=? ORDER BY ts", con, params=(tf,))
                 con.close()
             else:
                 import intraday
-                df, _ = intraday.get(code, (engine.names.get(code) or ("", "上市"))[1], "60")
-            bars = [[int(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in df.tail(400).itertuples()]
+                df, _ = intraday.get(code, (engine.names.get(code) or ("", "上市"))[1], tf)
+            if tf == "5":   # 5分K：給最近 10 個交易日（網頁先顯示最近 5 天，可往左拖）
+                df = df[last_trading_days(df["date"], 10)]
+            else:
+                df = df.tail(400)
+            bars = [[int(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in df.itertuples()]
         else:
             df = load_special(code) if code in SPECIAL else engine.history(code)
             if df is None or not len(df):

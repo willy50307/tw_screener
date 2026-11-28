@@ -338,7 +338,7 @@ def fetch_5m(progress=None, days_back=62):
         batch = codes[i:i + 60]
         progress["msg"] = f"下載5分K {i + len(batch)}/{len(codes)}"
         try:
-            df = yf.download([tick[c] for c in batch], period="60d", interval="5m", group_by="ticker",
+            df = yf.download([tick[c] for c in batch], start=(pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=58)).strftime("%Y-%m-%d"), interval="5m", group_by="ticker",
                              auto_adjust=False, threads=True, progress=False)
         except Exception:
             time.sleep(10)

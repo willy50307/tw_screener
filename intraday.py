@@ -10,7 +10,7 @@ import yfinance as yf
 import capital
 from data import connect
 
-TF = {"1": ("1m", "7d"), "5": ("5m", "60d"), "60": ("60m", "730d")}   # 1 分K：盤中走勢圖用（只有最近 7 天）
+TF = {"1": ("1m", 6), "5": ("5m", 58), "60": ("60m", 720)}   # 抓幾天：用 start 日期，period="60d" 新版 yfinance 會超出 Yahoo 的 60 天上限；1 分K 只給最近幾天
 TTL = {"1": 60}                                                        # 走勢圖盤中 1 分鐘就可以重抓，其他 30 分鐘
 _last = {}
 _lock = threading.Lock()
@@ -31,8 +31,9 @@ def get(code, market, tf):
     err = None
     if time.time() - _last.get(key, 0) > TTL.get(tf, 1800):
         try:
-            iv, period = TF[tf]
-            h = yf.Ticker(_ticker(code, market)).history(period=period, interval=iv, auto_adjust=False)
+            iv, days = TF[tf]
+            start = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+            h = yf.Ticker(_ticker(code, market)).history(start=start, interval=iv, auto_adjust=False)
             if len(h):
                 # 時間轉成「台北時間當作 UTC」的秒數，圖上才會顯示 09:00~13:30
                 ts = (h.index.tz_convert("Asia/Taipei").tz_localize(None) - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s")

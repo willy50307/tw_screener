@@ -94,6 +94,16 @@ def load_special(code):
     return f[["code", "date", "market", "name", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
 
 
+def last_trading_days(ts, k):
+    """分K 時間（台北時間當 UTC 的秒數）→ 布林遮罩：只留最後 k 個交易日。
+    夜盤（15:00 起）算下一個交易日：時間加 9 小時再取日期，15:00 就跨到隔天。"""
+    day = (pd.Series(ts).astype("int64") + 9 * 3600) // 86400
+    wd = (day + 3) % 7   # 星期一=0；週五夜盤落在週六，算到下週一
+    day = day + (wd == 5) * 2 + (wd == 6) * 1
+    keep = sorted(day.unique())[-k:]
+    return day.isin(keep).values
+
+
 def is_common_stock(code, p):
     if not (len(code) == 4 and code.isdigit()):
         return False
@@ -312,6 +322,7 @@ class Engine:
                             sig["entry"].iloc[-1], pred, p)
         if tf == "T":
             return self.trend(code, g, row)
+        req_n = n
         n = int(n or (-1 if tf in ("W", "M") else p["chart_days"]))   # 週K／月K 預設整段歷史
         err = None
         if tf == "D" and (n < 0 or n > len(g)):        # 要看比載入範圍更久的日K → 讀完整歷史
@@ -340,6 +351,8 @@ class Engine:
                         "ma5": [], "ma10": [], "ma20": [], "ma60": [], "ma120": [], "bbu": [], "bbd": [],
                         "dif": [], "dea": [], "hist": [], "marks": [], "keyp": [], "next_day": None}
             df = add_indicators(src, p)
+        if tf == "5" and src is not None and not req_n:   # 5分K 預設至少看最近 5 個交易日
+            n = max(n, int(last_trading_days(df["date"], 5).sum()))
         d = df if n < 0 else df.tail(n)
         t = d["date"].tolist()
 
