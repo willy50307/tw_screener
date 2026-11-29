@@ -112,15 +112,16 @@ function dtDraw(i, p, now){
   if (!el) return;
   if (!p || !dtOpt.on) { el.innerHTML = ""; return; }
   const slots = p.slots || dtSlots(p.ticksAll || []);
-  const r = dtCalc(slots, now), run = r.run, st = p.st || {};
+  // r = 走完的格子（點燈、竭盡、提醒用，不會閃）；rl = 連正在跑的這 5 秒也算進去（顯示用，每秒跟著逐筆跳）
+  const r = dtCalc(slots, now), rl = dtCalc(slots, Infinity), run = rl.run, st = p.st || {};
   const nm = `${p.name || ""}(${p.code})`;
-  // 一邊是正在跑的這段，另一邊是上一段（淡一點）
+  // 分子分母：上面 = 連次、下面 = 連量（張）；紅 = 外盤連次、綠 = 內盤連次。一邊是正在連的這段，另一邊是上一段（淡一點）
   const box = side => {
-    const x = r.last[side], cur = run && run.side === side, cls = side === "o" ? "dt-o" : "dt-i";
+    const x = rl.last[side], cur = run && run.side === side, cls = side === "o" ? "dt-o" : "dt-i";
     const lit = cur && run.lit, spike = cur && !run.lit && run.spike;
-    return `<span class="dt-box ${cls} ${cur ? "cur" : "old"} ${lit ? "lit" : ""}" title="${cur ? "正在連續" : "上一段"}${x && x.ratio ? "，均量比 " + x.ratio.toFixed(1) + " 倍" : ""}">
-      <span class="dt-k">${side === "o" ? "連外" : "連內"}</span><b>${x ? x.n : 0}</b><span class="dt-k">次</span>
-      <b class="dt-vol ${spike ? "spike" : ""}">${x ? dtV(x.vol) : 0}</b><span class="dt-k">張</span></span>`;
+    return `<span class="dt-box ${cls} ${cur ? "cur" : "old"} ${lit ? "lit" : ""}" title="${side === "o" ? "外盤" : "內盤"}${cur ? "正在連續" : "上一段"}：${x ? x.n : 0} 次、${x ? Math.round(x.vol).toLocaleString() : 0} 張${x && x.ratio ? "，均量比 " + x.ratio.toFixed(1) + " 倍" : ""}">
+      <span class="dt-k">${side === "o" ? "連外" : "連內"}${cur ? "" : "<br>上段"}</span>
+      <span class="dt-frac"><b class="dt-num">${x ? x.n : 0}</b><b class="dt-den dt-vol ${spike ? "spike" : ""}">${x ? dtV(x.vol) : 0}</b></span></span>`;
   };
   const turn = p.shares && st.total ? (st.total * 1000 / p.shares * 100).toFixed(2) + "%" : "–";
   const ratio = run && run.ratio != null ? run.ratio.toFixed(1) + "倍" : "–";

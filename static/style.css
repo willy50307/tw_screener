@@ -914,13 +914,17 @@ table.ol-fair th{top:-10px;background:var(--panel);z-index:2;padding:4px}
 body.dt-off .qp-dt{display:none}
 .dt-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .dt-box{display:flex;align-items:baseline;gap:3px;padding:1px 4px;border:2px solid transparent;border-radius:3px;flex:1 1 auto;white-space:nowrap}
-.dt-box b{font-size:14px}
-.dt-box .dt-k{color:#999;font-size:11px}
+.dt-box{justify-content:center;align-items:center;gap:6px}
+.dt-frac{display:inline-flex;flex-direction:column;align-items:center;line-height:1.1;min-width:48px}
+.dt-num{font-size:20px}
+.dt-den{font-size:15px;border-top:2px solid currentColor;padding:0 4px;width:100%;text-align:center}
+.dt-box .dt-k{color:#999;font-size:11px;line-height:1.2;text-align:center}
 .dt-o b{color:#ff3b3b}.dt-i b{color:#00e676}
 .dt-box.old{opacity:.45}
 .dt-o.lit{border-color:#ff3b3b;background:rgba(242,54,69,.18);box-shadow:0 0 6px #ff3b3b}
 .dt-i.lit{border-color:#00e676;background:rgba(0,200,83,.15);box-shadow:0 0 6px #00e676}
 .dt-vol.spike{border:2px solid #ffd600;border-radius:50%;padding:0 5px}
+.dt-den.spike{border-top-color:#ffd600}
 .dt-sub{color:#aaa;gap:10px}
 .dt-sub b{color:#ddd}.dt-sub b.yel{color:#ffd600}
 .dt-ev{max-height:52px;overflow:hidden}
