@@ -8,6 +8,7 @@ import pandas as pd
 
 import settings
 import intraday
+import usmkt
 from data import connect, load_code, load_prices
 from indicators import add_indicators, indicator_cols, predict_next
 from notice import CLAUSE_NAME, NoticeAnalyzer, md
@@ -33,6 +34,7 @@ def r2(x):
 
 # 指數／期貨：在「個股K」可以查（輸入 TX、台指期、TAIEX、加權），不會進選股、排行
 SPECIAL = {"TX": ("台指期 近月 全盤(夜盤+日盤)", "期貨", "口"), "TXD": ("台指期 近月 日盤", "期貨", "口"), "TAIEX": ("加權指數", "指數", "億")}
+SPECIAL.update({c: (n, m, u) for c, (_, n, m, u) in usmkt.US.items()})   # 美股：NQ 小那斯達克、ES 小標普、YM 小道瓊、SOX 費半
 
 
 def _tx_live(f):
@@ -54,9 +56,14 @@ def _tx_live(f):
     return pd.concat([f, x], ignore_index=True)
 
 
-def load_special(code):
+def load_special(code, fetch=True):
     """台指期：近月（換月時會有價差跳動）；TX 全盤＝前一晚夜盤＋日盤，夜盤進行中會用期交所即時行情先接上下一個交易日那根；TXD 只有日盤；加權指數：taiex_k。
     volume 存成「單位 × 1000」，讓畫面上「張」的算法直接變成口數／億元"""
+    if code in usmkt.US:     # 美股：Yahoo 日K（fetch=False 只讀資料庫快取，啟動時用，不卡網路）
+        f = usmkt.daily(code, fetch)
+        f["volume"] = f["volume"] * 1000
+        f["code"], f["name"], f["market"] = code, SPECIAL[code][0], SPECIAL[code][1]
+        return f[["code", "date", "market", "name", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
     con = connect()
     try:
         if code in ("TX", "TXD"):
@@ -94,10 +101,11 @@ def load_special(code):
     return f[["code", "date", "market", "name", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
 
 
-def last_trading_days(ts, k):
+def last_trading_days(ts, k, shift_h=9):
     """分K 時間（台北時間當 UTC 的秒數）→ 布林遮罩：只留最後 k 個交易日。
-    夜盤（15:00 起）算下一個交易日：時間加 9 小時再取日期，15:00 就跨到隔天。"""
-    day = (pd.Series(ts).astype("int64") + 9 * 3600) // 86400
+    夜盤（15:00 起）算下一個交易日：時間加 9 小時再取日期，15:00 就跨到隔天。
+    美股（台北 06:00/07:00 開到隔天清晨）用 shift_h=-6：清晨 6 點前算前一天那一盤。"""
+    day = (pd.Series(ts).astype("int64") + shift_h * 3600) // 86400
     wd = (day + 3) % 7   # 星期一=0；週五夜盤落在週六，算到下週一
     day = day + (wd == 5) * 2 + (wd == 6) * 1
     keep = sorted(day.unique())[-k:]
@@ -179,7 +187,7 @@ class Engine:
         prices = load_prices(since)
         groups = {c: g.reset_index(drop=True) for c, g in prices.groupby("code", sort=False)}
         for c in SPECIAL:
-            f = load_special(c)
+            f = load_special(c, fetch=False)
             if f is not None and len(f) >= 30:
                 groups[c] = f[f["date"] >= since].reset_index(drop=True)
         with self.lock:
@@ -310,6 +318,7 @@ class Engine:
             f = load_special(code)
             if f is not None and len(f) >= 30:
                 g = f.tail(max(len(g) if g is not None else 0, 400)).reset_index(drop=True)
+                self.names.setdefault(code, (SPECIAL[code][0], SPECIAL[code][1]))
         if g is None or len(g) < 30:
             return None
         # 右上角資訊（收盤、明日關鍵價…）一律用日K算
@@ -343,6 +352,8 @@ class Engine:
             err = None if len(src) else "還沒有台指期分K（每天下午 4 點後自動從期交所抓）"
         elif tf in ("60", "5"):
             src, err = intraday.get(code, self.names[code][1], tf)
+            if code in usmkt.US and len(src) >= 2:   # 美股分K：Yahoo 量是口數，跟日K 一樣乘 1000（畫面除 1000）
+                src = src.assign(volume=src["volume"] * 1000)
         else:
             src = None
         if src is not None:
@@ -352,7 +363,7 @@ class Engine:
                         "dif": [], "dea": [], "hist": [], "marks": [], "keyp": [], "next_day": None}
             df = add_indicators(src, p)
         if tf == "5" and src is not None and not req_n:   # 5分K 預設至少看最近 5 個交易日
-            n = max(n, int(last_trading_days(df["date"], 5).sum()))
+            n = max(n, int(last_trading_days(df["date"], 5, -6 if code in usmkt.US else 9).sum()))
         d = df if n < 0 else df.tail(n)
         t = d["date"].tolist()
 
@@ -524,8 +535,13 @@ class Engine:
             return []
         hits = [(c, n, m) for c, (n, m) in self.names.items() if c.upper().startswith(q.upper()) or q in n]
         alias = {"TX": ("台指", "期貨", "大台", "台股指數", "指數期貨", "全盤"), "TXD": ("台指", "期貨", "大台", "日盤"),
-                 "TAIEX": ("加權", "大盤", "指數", "台股指數")}
-        hits += [(c, *self.names[c]) for c, words in alias.items() if c in self.names and any(w in q or q in w for w in words)
+                 "TAIEX": ("加權", "大盤", "指數", "台股指數"),
+                 "NQ": ("那斯達克", "那指", "小那", "NASDAQ", "美股", "美國期貨", "NQ=F"),
+                 "ES": ("標普", "S&P", "SP500", "小標", "美股", "美國期貨", "ES=F"),
+                 "YM": ("道瓊", "道指", "小道", "DOW", "美股", "美國期貨", "YM=F"),
+                 "SOX": ("費半", "費城", "半導體指數", "美股", "^SOX")}
+        names = {**{c: (v[0], v[1]) for c, v in SPECIAL.items()}, **self.names}   # 美股第一次還沒抓過也搜得到
+        hits += [(c, *names[c]) for c, words in alias.items() if c in names and any(w.upper() in q.upper() or q.upper() in w.upper() for w in words)
                  and c not in [h[0] for h in hits]]
         hits.sort(key=lambda x: (not x[0].startswith(q), len(x[0]), x[0]))
         return [{"code": c, "name": n, "market": m} for c, n, m in hits[:limit]]

@@ -19,6 +19,9 @@ _lock = threading.Lock()
 def _ticker(code, market):
     if code == "TAIEX":
         return "^TWII"
+    import usmkt
+    if code in usmkt.US:          # 美股期貨／費半：NQ=F、ES=F、YM=F、^SOX
+        return usmkt.US[code][0]
     return f"{code}.{'TWO' if market == '上櫃' else 'TW'}"
 
 
