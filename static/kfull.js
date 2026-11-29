@@ -13,12 +13,13 @@ function kFullOpen(o){
   const box = document.createElement("div");
   box.className = "kf";
   box.innerHTML = `<div class="kf-head"><b class="kf-title"></b><span class="kf-tf"></span><span class="kf-n"></span>
-    <span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
+    <button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
     <div class="kf-lg"></div><div class="kf-body"><div class="kf-tools"></div><div class="kf-chart"></div></div>`;
   document.body.appendChild(box);
   const st = KF = {o, box, tf: KF_TFS.some(x => x[0] === o.tf) ? o.tf : "D", n: (() => { try { return +localStorage.getItem("kfN") || 500; } catch(e) { return 500; } })(), chart: null, seq: 0};
   box.querySelector(".kf-title").textContent = o.title || "";
   box.querySelector(".kf-x").onclick = kFullClose;
+  box.querySelector(".kf-mir").onclick = () => { st.mirror = !st.mirror; kfMirror(); };
   st.onKey = e => {
     if (e.target.closest && e.target.closest("input,textarea,select")) return;
     if (e.key === "Escape") { if (!kdEsc()) kFullClose(); }
@@ -94,13 +95,14 @@ function kfDraw(bars, tf, unit){
   st.vol = chart.addSeries(LW.HistogramSeries, {priceFormat: {type: "volume"}, priceLineVisible: false, lastValueVisible: false}, 1);
   try { chart.panes()[0].setStretchFactor(80); chart.panes()[1].setStretchFactor(20); } catch(e) {}
   st.unit = unit;
+  kfMirror(true);
   kfSet(bars, true);
   const fmtT = t => typeof t === "number" ? new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") : t;
   const f2 = v => v == null ? "–" : (+v).toFixed(2).replace(/\.?0+$/, "");
   const show = t => {
     const bs = st.bars, i = t == null ? bs.length - 1 : st.idx[t] ?? bs.length - 1, b = bs[i];
     if (!b) return;
-    const cc = b[4] >= b[1] ? "up" : "down", prev = i > 0 ? bs[i - 1][4] : null;
+    const cc = (b[4] >= b[1]) !== !!st.mirror ? "up" : "down", prev = i > 0 ? bs[i - 1][4] : null;
     const chg = prev ? b[4] - prev : null, pct = prev ? chg / prev * 100 : null;
     lg.innerHTML = `${fmtT(b[0])}　開<span class="${cc}">${f2(b[1])}</span> 高<span class="${cc}">${f2(b[2])}</span> 低<span class="${cc}">${f2(b[3])}</span> 收<span class="${cc}">${f2(b[4])}</span>` +
       (prev == null ? "" : ` 漲跌<span class="${chg >= 0 ? "up" : "down"}">${chg > 0 ? "+" : ""}${f2(chg)} (${pct > 0 ? "+" : ""}${pct.toFixed(2)}%)</span>`) +
@@ -114,13 +116,25 @@ function kfDraw(bars, tf, unit){
   st.fitted = false; kdLoad();
   kfFit(); requestAnimationFrame(kfFit);   // 剛建好時的範圍會被第一次排版蓋掉，下一格再設一次
 }
+// 鏡像翻轉：價格軸上下顛倒（invertScale），K 棒、成交量紅綠對調 → 漲的 K 棒畫成往下的綠K，多頭看起來像空頭。
+// 價格數字還是真的；畫的線用 priceToCoordinate 換算，會自動跟著翻
+function kfMirror(noData){
+  const st = KF, m = !!st.mirror;
+  st.box.querySelector(".kf-mir").classList.toggle("on", m);
+  st.box.classList.toggle("kf-mirrored", m);
+  if (!st.chart) return;
+  st.chart.priceScale("right").applyOptions({invertScale: m});
+  const up = m ? "#089981" : "#f23645", dn = m ? "#f23645" : "#089981";
+  st.candle.applyOptions({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn});
+  if (!noData && st.bars) kfSet(st.bars);
+}
 // 換資料（第一次或看盤頁每 3 秒更新今天那根）
 function kfSet(bars, first){
   const st = KF;
   st.bars = bars; st.idx = {};
   bars.forEach((b, i) => st.idx[b[0]] = i);
   st.candle.setData(bars.map(([t, o, h, l, c]) => ({time: t, open: o, high: h, low: l, close: c})));
-  st.vol.setData(bars.map(([t, o, h, l, c, v]) => ({time: t, value: v, color: c >= o ? "rgba(242,54,69,.6)" : "rgba(8,153,129,.6)"})));
+  st.vol.setData(bars.map(([t, o, h, l, c, v]) => ({time: t, value: v, color: (c >= o) !== !!st.mirror ? "rgba(242,54,69,.6)" : "rgba(8,153,129,.6)"})));
   st.maV = KF_MAS.map(([n], k) => {
     const out = []; let s = 0;
     bars.forEach((b, i) => { s += b[4]; if (i >= n) s -= bars[i - n][4]; out.push(i >= n - 1 ? s / n : null); });
