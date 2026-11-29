@@ -271,7 +271,7 @@ document.addEventListener("click", e => {
   const i = +b.dataset.kfull, c = qCharts[i];
   if (!c) return;
   const code = c.code, q = c.histq, m = qKM(i), nm = ($("qpName" + i) || {}).textContent || code;
-  kFullOpen({title: nm, tf: Q_HIST.includes(m) ? m : "5",
+  kFullOpen({key: code, title: nm, tf: Q_HIST.includes(m) ? m : "5",
     load: async tf => { const j = await api(`/api/fut/hist?tf=${tf}&n=-1&${q}`);
       const cc = qCharts[i]; return {...j, bars: cc && cc.code === code ? qMergeToday(j.bars || [], cc.raw || [], tf, j.last_date) : j.bars || []}; },
     live: (tf, d) => { const cc = qCharts[i]; return cc && cc.code === code && cc.raw ? qMergeToday(d.bars || [], cc.raw, tf, d.last_date) : null; }});

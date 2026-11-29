@@ -881,4 +881,17 @@ table.ol-fair th{top:-10px;background:var(--panel);z-index:2;padding:4px}
 .kf-x:hover{background:#f23645;color:#fff}
 .kf-lg{padding:4px 10px;font-size:12px;color:#d1d4dc;min-height:18px}
 .kf-chart{flex:1;min-height:0;position:relative}
+.kf-body{flex:1;min-height:0;display:flex}
+.kf-body .kf-chart{flex:1;min-width:0}
+.kf-tools{width:84px;flex-shrink:0;overflow-y:auto;border-right:1px solid #2a2e39;padding:4px;display:flex;flex-direction:column;gap:2px}
+.kf-tools button{display:flex;align-items:center;gap:5px;background:none;border:1px solid transparent;color:#c8ccd6;font:inherit;font-size:12px;padding:3px 4px;border-radius:3px;cursor:pointer;text-align:left;white-space:nowrap}
+.kf-tools button i{font-style:normal;width:16px;text-align:center;color:#9aa0ad}
+.kf-tools button:hover{background:#2a2e39;color:#fff}
+.kf-tools button.on{background:#2962ff;color:#fff}.kf-tools button.on i{color:#fff}
+.kf-tools button:disabled{opacity:.35;cursor:default}
+.kd-sep{height:1px;background:#2a2e39;margin:3px 0}
+.kd-colors{display:flex;flex-wrap:wrap;gap:4px;padding:2px}
+.kd-colors span{width:16px;height:16px;border-radius:3px;cursor:pointer;border:2px solid transparent}
+.kd-colors span.on{border-color:#fff}
+.kd-cv{position:absolute;left:0;top:0;z-index:5;pointer-events:none}
 .qp-kbtn .qp-kfull{margin-left:3px;border-radius:3px}

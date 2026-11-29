@@ -58,7 +58,7 @@ class ChartView {
   openFull(){
     if (!this.last || !this.last.r) return;
     const r = this.last.r, code = r.code;
-    kFullOpen({title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
+    kFullOpen({key: code, title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
       load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }});
   }
   url(code){ return `/api/stock/${code}?tf=${this.tf}&n=${this.tf === "D" && this.n !== "2m" ? this.n : 0}`; }
