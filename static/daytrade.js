@@ -3,13 +3,16 @@
 //   每 5 秒一格，比這 5 秒的外盤量（成交在賣價以上 = 買方主動）跟內盤量（成交在買價以下 = 賣方主動），
 //   多的那邊算這格的方向；同方向連著出現 → 連外次／連內次 +1，連量 = 這段連續期間的總成交量。
 //   紅 = 外盤、綠 = 內盤（不是漲跌）。外內一樣多、或這 5 秒沒成交的格子不算，也不會打斷連續。
+//   2026-11-29 改：主角是即時原始數字（連次／連量分子分母、均量比、週轉率）跟每一段的紀錄（可匯出 CSV 自己統計）；
+//   下面的點燈／竭盡改成輔助，預設關（最上面那列「點燈提醒」打勾才有）。
 //   點燈：連次 ≥ N 而且 均量比 ≥ M（這段每格平均量 ÷ 這檔今天到目前每 5 秒平均量）→ 連次、連量一起框起來。
 //         只有爆量、連次還不夠 → 連量畫圈圈。
 //   竭盡：亮著的紅燈被一格內盤打斷 = 買盤竭盡（多單出場／找空點）；綠燈被外盤打斷 = 賣盤竭盡。
 //   收盤集合競價那筆自己算一格。只是提醒工具，不會下單。
 // 只算「已經走完」的 5 秒格，正在跑的那 5 秒不算，燈號才不會一下亮一下滅。
 const DT_SEC = 5;
-const DT_DEF = {n: 10, m: 3, sound: true, on: true};
+const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3};   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
+const dtRuns = {};   // 代號 -> {name, runs}：最近算出來的每一段，匯出 CSV 用
 let dtOpt = (() => { try { return {...DT_DEF, ...JSON.parse(localStorage.getItem("dtOpt") || "{}")}; } catch(e) { return {...DT_DEF}; } })();
 const dtSave = () => { try { localStorage.setItem("dtOpt", JSON.stringify(dtOpt)); } catch(e) {} };
 const dtSeen = {};   // 代號 -> Set（已經提醒過的事件），第一次畫的時候舊事件全部當作看過
@@ -32,7 +35,7 @@ const dtNow = () => Math.floor(Date.now() / 1000 - new Date().getTimezoneOffset(
 
 // 從 5 秒格算連次、連量、燈號、竭盡事件；now 之前走完的格子才算
 function dtCalc(slots, now, opt = dtOpt){
-  const ev = [], last = {o: null, i: null};
+  const ev = [], last = {o: null, i: null}, runs = [];
   let cum = 0, run = null, avg5 = null;
   for (const [s, o, i, v, p] of slots) {
     if (s + DT_SEC > now) break;
@@ -44,27 +47,31 @@ function dtCalc(slots, now, opt = dtOpt){
     if (!side) continue;
     if (!run || run.side !== side) {
       if (run) {
-        last[run.side] = run;
+        last[run.side] = run; runs.push(run);
         if (run.lit) ev.push({t: s, kind: "exh", side: run.side, n: run.n, vol: run.vol, p, from: run.start});
       }
-      run = {side, n: 0, vol: 0, start: s, lit: false, spike: false, p0: p};
+      run = {side, n: 0, vol: 0, ov: 0, iv: 0, start: s, lit: false, spike: false, p0: p, maxRatio: null};
     }
-    run.n++; run.vol += v; run.p = p; run.t = s;
+    run.n++; run.vol += v; run.ov += o; run.iv += i; run.p = p; run.t = s; run.avg5 = avg5;
     run.ratio = avg5 ? run.vol / run.n / avg5 : null;
+    if (run.ratio != null) run.maxRatio = Math.max(run.maxRatio ?? 0, run.ratio);
     run.spike = run.ratio != null && run.ratio >= opt.m;
-    if (!run.lit && run.n >= opt.n && run.spike) { run.lit = true; ev.push({t: s, kind: "lit", side, n: run.n, vol: run.vol, p, ratio: run.ratio}); }
+    if (opt.lamp && !run.lit && run.n >= opt.n && run.spike) { run.lit = true; ev.push({t: s, kind: "lit", side, n: run.n, vol: run.vol, p, ratio: run.ratio}); }
   }
   if (run) last[run.side] = run;
-  return {run, last, ev, avg5, cum};
+  return {run, last, ev, avg5, cum, runs};
 }
 
 // 最上面那列：設定（連次、爆量倍數、聲音）＋最新一則提醒
 function dtCfgHTML(){
-  return `<label title="當沖神器：每 5 秒比外盤量、內盤量，連續同方向就累計；連次夠多又爆量就點燈，燈滅 = 竭盡">
+  return `<label title="當沖神器：每 5 秒比外盤量、內盤量，同方向連續就累計連次、連量">
       <input type="checkbox" id="dtOn" ${dtOpt.on ? "checked" : ""}> 當沖神器</label>
-    <label title="連續幾格同方向才點燈">連次≥<input type="number" id="dtN" min="2" max="99" value="${dtOpt.n}"></label>
+    <label title="每格下面的紀錄只列連次到這個數字以上的段（只影響顯示，匯出 CSV 是全部）">紀錄列連次≥<input type="number" id="dtMinN" min="1" max="99" value="${dtOpt.minN}"></label>
+    <button class="btn ghost" id="dtCsv" title="把這組每一段連續（方向、時間、連次、連量、均量比、價格、下一段）存成 CSV，用 Excel 統計">📥 匯出連次紀錄</button>
+    <label title="輔助提醒（預設關）：連次、均量比到門檻就框起來；框起來的段被反方向打斷就叫一聲「竭盡」"><input type="checkbox" id="dtLamp" ${dtOpt.lamp ? "checked" : ""}> 點燈提醒</label>
+    <span class="dt-lampcfg"><label title="連續幾格同方向才點燈">連次≥<input type="number" id="dtN" min="2" max="99" value="${dtOpt.n}"></label>
     <label title="這段每 5 秒平均量是今天平均的幾倍才算爆量">爆量≥<input type="number" id="dtM" min="1" max="50" step="0.5" value="${dtOpt.m}">倍</label>
-    <button class="btn ghost" id="dtSnd" title="點燈、竭盡時發出聲音">${dtOpt.sound ? "🔔" : "🔕"}</button>
+    <button class="btn ghost" id="dtSnd" title="點燈、竭盡時發出聲音">${dtOpt.sound ? "🔔" : "🔕"}</button></span>
     <span class="dt-log" id="dtLog" title="最近的提醒（滑鼠移上去看更多）"></span>`;
 }
 function dtCfgBind(){
@@ -73,8 +80,12 @@ function dtCfgBind(){
   $("dtOn").onchange = e => { dtOpt.on = e.target.checked; document.body.classList.toggle("dt-off", !dtOpt.on); re(); };
   $("dtN").onchange = e => { dtOpt.n = Math.max(2, +e.target.value || DT_DEF.n); re(); };
   $("dtM").onchange = e => { dtOpt.m = Math.max(1, +e.target.value || DT_DEF.m); re(); };
+  $("dtMinN").onchange = e => { dtOpt.minN = Math.max(1, +e.target.value || 1); re(); };
+  $("dtLamp").onchange = e => { dtOpt.lamp = e.target.checked; document.body.classList.toggle("dt-lamp", dtOpt.lamp); re(); };
+  $("dtCsv").onclick = dtCsv;
   $("dtSnd").onclick = e => { dtOpt.sound = !dtOpt.sound; e.target.textContent = dtOpt.sound ? "🔔" : "🔕"; dtSave(); if (dtOpt.sound) dtBeep("lit"); };
   document.body.classList.toggle("dt-off", !dtOpt.on);
+  document.body.classList.toggle("dt-lamp", dtOpt.lamp);
   dtLogShow();
 }
 function dtLogShow(){
@@ -118,26 +129,38 @@ function dtDraw(i, p, now){
   // 分子分母：上面 = 連次、下面 = 連量（張）；紅 = 外盤連次、綠 = 內盤連次。一邊是正在連的這段，另一邊是上一段（淡一點）
   const box = side => {
     const x = rl.last[side], cur = run && run.side === side, cls = side === "o" ? "dt-o" : "dt-i";
-    const lit = cur && run.lit, spike = cur && !run.lit && run.spike;
+    const lit = dtOpt.lamp && cur && run.lit, spike = dtOpt.lamp && cur && !run.lit && run.spike;
     return `<span class="dt-box ${cls} ${cur ? "cur" : "old"} ${lit ? "lit" : ""}" title="${side === "o" ? "外盤" : "內盤"}${cur ? "正在連續" : "上一段"}：${x ? x.n : 0} 次、${x ? Math.round(x.vol).toLocaleString() : 0} 張${x && x.ratio ? "，均量比 " + x.ratio.toFixed(1) + " 倍" : ""}">
       <span class="dt-k">${side === "o" ? "連外" : "連內"}${cur ? "" : "<br>上段"}</span>
       <span class="dt-frac"><b class="dt-num">${x ? x.n : 0}</b><b class="dt-den dt-vol ${spike ? "spike" : ""}">${x ? dtV(x.vol) : 0}</b></span></span>`;
   };
   const turn = p.shares && st.total ? (st.total * 1000 / p.shares * 100).toFixed(2) + "%" : "–";
-  const ratio = run && run.ratio != null ? run.ratio.toFixed(1) + "倍" : "–";
-  const evs = r.ev.slice(-3).reverse();
+  const ratio = run && run.ratio != null ? run.ratio.toFixed(2) : "–";
+  const ratioCls = run ? (run.side === "o" ? "up" : "down") : "";
+  dtRuns[p.code] = {name: p.name || "", runs: rl.runs, cur: run};
+  // 每一段的紀錄（最新在上面）：時間、方向、連次/連量、這段均量比、這段的價格變化
+  const rows = [...(run ? [{...run, live: true}] : []), ...rl.runs.slice().reverse()].filter(x => x.live || x.n >= dtOpt.minN).slice(0, 40);
+  const runTbl = `<table class="dt-runs"><tr><th>時間</th><th></th><th>連次</th><th>連量</th><th>均量比</th><th>價格</th></tr>` + rows.map(x => {
+    const d = x.p - x.p0, sc = x.side === "o" ? "up" : "down";
+    return `<tr class="${x.live ? "live" : ""}"><td>${qHM(x.start, true)}${x.live ? "→" : ""}</td><td class="${sc}">${x.side === "o" ? "外" : "內"}</td>
+      <td class="${sc}"><b>${x.n}</b></td><td class="${sc}">${dtV(x.vol)}</td><td>${x.ratio != null ? x.ratio.toFixed(2) : "–"}</td>
+      <td>${qNum(x.p0)}→${qNum(x.p)} <span class="${d > 0 ? "up" : d < 0 ? "down" : "k"}">${d > 0 ? "+" : ""}${+d.toFixed(2)}</span></td></tr>`;
+  }).join("") + `</table>`;
+  const evs = dtOpt.lamp ? r.ev.slice(-3).reverse() : [];
   el.innerHTML = `<div class="dt-row">${box("o")}${box("i")}</div>
-    <div class="dt-row dt-sub"><span title="今天成交股數 ÷ 發行股數">週轉 <b>${turn}</b></span>
-      <span title="正在連續這段每 5 秒平均量 ÷ 今天每 5 秒平均量">均量比 <b class="${run && run.spike ? "yel" : ""}">${ratio}</b></span>
-      <span title="今天到目前每 5 秒平均成交量">5秒均量 <b>${r.avg5 ? r.avg5.toFixed(1) : "–"}</b></span></div>
-    <div class="dt-ev">${evs.length ? evs.map(e => `<div class="${e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : (e.side === "o" ? "up" : "down")}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
-      : `<div class="k">還沒有點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）</div>`}</div>`;
+    <div class="dt-row dt-sub">
+      <span title="均量比 = 正在連的這段，每 5 秒平均成交量 ÷ 今天開盤到現在每 5 秒平均成交量">均量比 <b class="${ratioCls}">${ratio}</b></span>
+      <span title="週轉率 = 今天成交股數 ÷ 發行股數">週轉 <b>${turn}</b></span>
+      <span title="今天開盤到現在每 5 秒平均成交量（張）">5秒均量 <b>${rl.avg5 ? rl.avg5.toFixed(1) : "–"}</b></span></div>
+    ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : (e.side === "o" ? "up" : "down")}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
+      : `<div class="k">還沒有點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）</div>`}</div>` : ""}
+    <div class="dt-runwrap">${runTbl}</div>`;
   // 新事件：叫一聲、這格閃一下、最上面那列記一筆；第一次畫（或重播拉時間軸跳過去）的舊事件不叫
   let seen = dtSeen[p.code];
   const first = !seen;
   if (first) seen = dtSeen[p.code] = new Set();
   let ring = null;
-  for (const e of r.ev) {
+  for (const e of dtOpt.lamp ? r.ev : []) {
     const k = e.t + e.kind;
     if (seen.has(k)) continue;
     seen.add(k);
@@ -151,6 +174,30 @@ function dtDraw(i, p, now){
     const pane = $("qp" + i);
     if (pane) { pane.classList.remove("dt-flash-exh", "dt-flash-lit"); void pane.offsetWidth; pane.classList.add(ring === "exh" ? "dt-flash-exh" : "dt-flash-lit"); }
   }
+}
+
+// 匯出這組每一段連續的紀錄（Excel 可以直接開），之後統計「連次、連量、均量比到多少時容易反轉」
+function dtCsv(){
+  const H = ["代號", "名稱", "方向", "開始", "最後一格", "連次", "連量(張)", "外盤量", "內盤量", "均量比", "最大均量比", "當時5秒均量",
+             "開始價", "結束價", "漲跌", "下一段方向", "下一段連次", "下一段連量", "下一段結束價", "進行中"];
+  const out = [H];
+  const show = [...Array(Q_N).keys()].map(i => ($("qbIn" + i) || {}).value).filter(c => c && dtRuns[c]);   // 只匯出畫面上這組
+  for (const code of show) {
+    const {name, runs, cur} = dtRuns[code];
+    const all = [...runs, ...(cur ? [cur] : [])];
+    all.forEach((x, k) => {
+      const nx = all[k + 1], f = v => v == null ? "" : +v.toFixed(3);
+      out.push([code, name, x.side === "o" ? "外" : "內", qHM(x.start, true), qHM(x.t, true), x.n, x.vol, x.ov, x.iv, f(x.ratio), f(x.maxRatio), f(x.avg5),
+                x.p0, x.p, f(x.p - x.p0), nx ? (nx.side === "o" ? "外" : "內") : "", nx ? nx.n : "", nx ? nx.vol : "", nx ? nx.p : "", x === cur ? "是" : ""]);
+    });
+  }
+  if (out.length < 2) return alert("還沒有資料");
+  const any = show.map(c => dtRuns[c]).find(v => v.runs.length || v.cur), t0 = any ? (any.runs[0] || any.cur).start : 0;
+  const day = new Date(t0 * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+  const blob = new Blob(["\ufeff" + out.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\r\n")], {type: "text/csv"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `連次紀錄_${day}_${show.join("-")}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // ===== 全螢幕：只留即時報價頁（五格看盤／錄影重播），其他全部藏起來；錄影在後端錄，全螢幕不影響 =====

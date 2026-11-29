@@ -938,3 +938,14 @@ body.dt-off .qp-dt{display:none}
 #pageQuote.q-full .q-head h2{display:none}
 #pageQuote.q-full .qb.qb5{min-height:0;flex:1}
 body.q-full-on{overflow:hidden}
+
+.dt-lampcfg{display:none;align-items:center;gap:8px}
+body.dt-lamp .dt-lampcfg{display:flex}
+.qp-dt .dt-sub{font-size:13px}
+.qp-dt .dt-sub b{font-size:15px}
+.dt-runwrap{max-height:96px;overflow:auto;border-top:1px solid #222;margin-top:2px}
+table.dt-runs{width:100%;border-collapse:collapse;font-size:11px}
+table.dt-runs th{position:sticky;top:0;background:#0b0b0b;color:#888;font-weight:normal;text-align:right;padding:0 3px}
+table.dt-runs td{text-align:right;padding:0 3px;line-height:15px;white-space:nowrap}
+table.dt-runs tr.live td{background:#1a1a1a}
+table.dt-runs .up{color:#ff3b3b}table.dt-runs .down{color:#00e676}
