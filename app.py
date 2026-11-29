@@ -317,6 +317,23 @@ def rt_watch_set():
     return jsonify(ok=True)
 
 
+_SHARES = {}
+
+
+def _shares(c):
+    """發行股數（當沖神器算週轉率）：engine 還沒載好公告資料時，先從 data/meta.json 讀"""
+    v = engine.shares.get(c)
+    if v:
+        return v
+    if not _SHARES:
+        try:
+            with open(notice.META_PATH, encoding="utf-8") as f:
+                _SHARES.update({k: x.get("shares", 0) for k, x in json.load(f).get("company", {}).items()})
+        except Exception:
+            _SHARES[""] = 0
+    return _SHARES.get(c) or None
+
+
 @app.get("/api/rt/board")
 def rt_board():
     """五格看盤：A、B 兩組共 10 格都訂逐筆＋五檔，只回傳正在看的那組（grp=0/1，每組 5 格）的五檔、最近逐筆、1 分K"""
@@ -342,6 +359,7 @@ def rt_board():
         st, cum = capital.tick_stats(t)
         out.append({"code": c, "name": names.get(c, ""), "ref": q.get("y"), "q": q, "best5": capital._best5.get(c),
                     "ticks": [list(x) + [s] for x, s in zip(t[-300:], cum[-300:])], "n": len(t), "st": st,
+                    "slots": capital.slots5(t), "shares": _shares(c),
                     "bars": [[int(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in b.itertuples()]})
     return jsonify(ready=True, panes=out, rec=capital.record_status())
 
@@ -365,7 +383,11 @@ def rt_recordings():
 @app.get("/api/rt/recording/<name>")
 def rt_recording(name):
     try:
-        return jsonify(capital.recording(name))
+        ev = capital.recording(name)
+        for e in ev[:1]:   # 重播當沖神器算週轉率要發行股數
+            if e.get("k") == "meta":
+                e["shares"] = {c: _shares(c) for c in e.get("codes", [])}
+        return jsonify(ev)
     except FileNotFoundError:
         return jsonify(error="找不到這段錄影"), 404
 

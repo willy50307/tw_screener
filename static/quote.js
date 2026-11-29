@@ -31,6 +31,10 @@ function qShow(){
   $("qGridMenu").innerHTML = Q_SUBS.map(([k, n, d]) => `<div class="q-tile ${k === qSub ? "on" : ""}" data-k="${k}"><b>${n}</b><span>${d}</span></div>`).join("");
   $("qGridMenu").querySelectorAll(".q-tile").forEach(t => t.onclick = () => qGo(t.dataset.k));
   $("qRecBtn").style.display = qSub === "board" ? "" : "none";
+  // 當沖神器設定、全螢幕按鈕：五格看盤和錄影重播才有
+  $("qDtCfg").style.display = $("qFullBtn").style.display = qSub === "watch" ? "none" : "";
+  if (qSub === "watch" && $("pageQuote").classList.contains("q-full")) qFullToggle(false);
+  for (const k in dtSeen) delete dtSeen[k];
   $("qHeadCtl").innerHTML = "";
   qCharts.forEach(c => c && c.chart.remove()); qCharts = Array(Q_N).fill(null);
   if (qSub === "watch") qWatch();
@@ -127,6 +131,7 @@ function qPaneHTML(i, code, ro){
   return `<div class="qp" id="qp${i}">
     <div class="qp-head"><input id="qbIn${i}" value="${code || ""}" placeholder="代號" ${ro ? "readonly" : ""}><span class="qp-name" id="qpName${i}"></span>
       <span class="qp-px" id="qpPx${i}"></span>${qKBtnHTML(i)}</div>
+    ${i < Q_N ? `<div class="qp-dt" id="qpDt${i}"></div>` : ""}
     <div class="qp-main"><div class="qp-chart" id="qpChart${i}"></div>
       <div class="qp-side"><table class="qp-st" id="qpSt${i}"></table><div class="qp-io" id="qpIo${i}"></div>
         <table class="qp-b5" id="qpB5${i}"></table><div class="qp-ticks" id="qpTk${i}"></div></div></div></div>`;
@@ -168,6 +173,7 @@ function qPaneDraw(i, p){
     ["qpName", "qpPx", "qpSt", "qpIo", "qpB5"].forEach(k => $(k + i).innerHTML = "");
     $("qpTk" + i).innerHTML = `<div class="k" style="padding:8px">輸入代號按 Enter</div>`;
     if (qCharts[i]) { qCharts[i].chart.remove(); qCharts[i] = null; }
+    if (i < Q_N) dtDraw(i, null);
     return;
   }
   const st = p.st || {}, q = p.q || {};
@@ -213,6 +219,7 @@ function qPaneDraw(i, p){
   tk.innerHTML = tkHTML; tk.dataset.code = p.code;
   if (atEnd) tk.scrollTop = tk.scrollHeight;
   qChartDraw(i, p.code, ref, p.bars, p.histq);
+  if (i < Q_N) dtDraw(i, p, p.now ?? dtNow() - 1);   // 當沖神器：連外／連內、點燈、竭盡（daytrade.js）
 }
 
 // 走勢圖模式：走勢（1 分鐘收盤連線）／1分K／5分K（今天的逐筆組成）／60分K、日K、週K、月K（歷史從 /api/fut/hist 拿，今天這根用即時 1 分K 接上）。
@@ -428,6 +435,7 @@ async function qRepLoad(name){
   // 舊錄影沒有 slots（只有 A 組）；每組 4 格的錄影換成每組 5 格的位置
   const slots = [...qSlots5(meta.slots || meta.codes), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
   qRep = {name, meta, ev, slots, t0, t1, t: t0, playing: false, speed: 20, grp: 0};
+  for (const k in dtSeen) delete dtSeen[k];
   qRepPanes();
   $("qrCtl").style.display = "";
   const sl = $("qrSlider"); sl.min = t0; sl.max = t1; sl.value = t0;
@@ -477,7 +485,7 @@ function qRepRender(){
     }
     const bars = Object.values(by).sort((a, b) => a[0] - b[0]).map(b => [...b.slice(0, 5), b[5]]);
     const [st, cum] = qTickStats(ticks);
-    qPaneDraw(i, {code, name: meta.names[code], ref: meta.ref[code], q: null, best5, st,
+    qPaneDraw(i, {code, name: meta.names[code], ref: meta.ref[code], q: null, best5, st, ticksAll: ticks, now: t, shares: (meta.shares || {})[code],
                   ticks: ticks.slice(-Q_TK).map((x, k) => [...x.slice(0, 6), cum[cum.length - Math.min(Q_TK, ticks.length) + k]]), bars});
   });
 }
@@ -486,3 +494,5 @@ $("qGridBtn").onclick = e => { e.stopPropagation(); $("qGridMenu").classList.tog
 document.addEventListener("click", e => { if (!e.target.closest("#qGridMenu")) $("qGridMenu").classList.remove("open"); });
 $("qCapBtn").onclick = () => $("btnCapital").click();
 $("qRecBtn").onclick = qRecToggle;
+$("qDtCfg").innerHTML = dtCfgHTML(); dtCfgBind();
+$("qFullBtn").onclick = () => qFullToggle();

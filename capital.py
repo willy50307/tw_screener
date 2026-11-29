@@ -392,6 +392,25 @@ def tick_stats(ticks):
     return st, cum
 
 
+def slots5(ticks, n=5):
+    """當沖神器：逐筆每 n 秒一格 → [[格開始秒, 外盤量, 內盤量, 總量, 最後價]]（成交在賣價以上 = 外盤、買價以下 = 內盤）；
+    連次、點燈、竭盡在網頁算（static/daytrade.js），重播也用同一套"""
+    by = {}
+    for t in ticks:
+        s = t[0] - t[0] % n
+        p, q, b, a = t[1], t[2], t[3], t[4]
+        o = by.get(s)
+        if o is None:
+            o = by[s] = [s, 0, 0, 0, p]
+        if a > 0 and p >= a:
+            o[1] += q
+        elif b > 0 and p <= b:
+            o[2] += q
+        o[3] += q
+        o[4] = p
+    return [by[k] for k in sorted(by)]
+
+
 def bars_1m(code, ticks=None):
     """逐筆組成 1 分K：date（秒數，分鐘開頭）、open/high/low/close/volume（股）。沒有就回空表"""
     if ticks is None:

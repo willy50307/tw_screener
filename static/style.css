@@ -899,3 +899,38 @@ table.ol-fair th{top:-10px;background:var(--panel);z-index:2;padding:4px}
 .kd-colors span.on{border-color:#fff}
 .kd-cv{position:absolute;left:0;top:0;z-index:5;pointer-events:none}
 .qp-kbtn .qp-kfull{margin-left:3px;border-radius:3px}
+
+/* ---------- 當沖神器（daytrade.js）、即時報價全螢幕 ---------- */
+.q-dt-cfg{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;min-width:0}
+.q-dt-cfg label{display:flex;align-items:center;gap:3px;white-space:nowrap;color:var(--muted)}
+.q-dt-cfg input[type=number]{width:46px;padding:2px 4px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:3px;font:inherit}
+.q-dt-cfg .btn{padding:2px 8px}
+.dt-log{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:bold;cursor:help}
+.dt-log .up,.qp-dt .up{color:#ff3b3b}.dt-log .down,.qp-dt .down{color:#00e676}
+.dt-exh-o{color:#ffeb3b;background:rgba(242,54,69,.35);padding:0 4px;border-radius:3px}
+.dt-exh-i{color:#ffeb3b;background:rgba(0,200,83,.3);padding:0 4px;border-radius:3px}
+.qp-dt{background:#0b0b0b;border-bottom:1px solid #333;padding:2px 4px;font-size:12px;line-height:17px}
+.qp-dt:empty{display:none}
+body.dt-off .qp-dt{display:none}
+.dt-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.dt-box{display:flex;align-items:baseline;gap:3px;padding:1px 4px;border:2px solid transparent;border-radius:3px;flex:1 1 auto;white-space:nowrap}
+.dt-box b{font-size:14px}
+.dt-box .dt-k{color:#999;font-size:11px}
+.dt-o b{color:#ff3b3b}.dt-i b{color:#00e676}
+.dt-box.old{opacity:.45}
+.dt-o.lit{border-color:#ff3b3b;background:rgba(242,54,69,.18);box-shadow:0 0 6px #ff3b3b}
+.dt-i.lit{border-color:#00e676;background:rgba(0,200,83,.15);box-shadow:0 0 6px #00e676}
+.dt-vol.spike{border:2px solid #ffd600;border-radius:50%;padding:0 5px}
+.dt-sub{color:#aaa;gap:10px}
+.dt-sub b{color:#ddd}.dt-sub b.yel{color:#ffd600}
+.dt-ev{max-height:52px;overflow:hidden}
+.dt-ev div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qp.dt-flash-exh{animation:dtflash .5s 6}
+.qp.dt-flash-lit{animation:dtflash2 .5s 2}
+@keyframes dtflash{50%{box-shadow:inset 0 0 0 3px #ffd600}}
+@keyframes dtflash2{50%{box-shadow:inset 0 0 0 2px #29b6f6}}
+#pageQuote.q-full{position:fixed;inset:0;z-index:9000;background:var(--bg);padding:4px 6px;margin:0}
+#pageQuote.q-full .q-head{margin-bottom:3px}
+#pageQuote.q-full .q-head h2{display:none}
+#pageQuote.q-full .qb.qb5{min-height:0;flex:1}
+body.q-full-on{overflow:hidden}
