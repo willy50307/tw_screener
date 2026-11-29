@@ -261,8 +261,21 @@ function qMergeToday(hist, today, tf, lastDate){
 }
 function qKBtnHTML(i){
   const m = qKM(i);
-  return `<span class="qp-kbtn" data-five="${i < Q_N ? 1 : ""}">${Q_KMODES.map(([k, n]) => `<button data-km="${k}" class="${k === m ? "on" : ""}">${n}</button>`).join("")}</span>`;
+  return `<span class="qp-kbtn" data-five="${i < Q_N ? 1 : ""}">${Q_KMODES.map(([k, n]) => `<button data-km="${k}" class="${k === m ? "on" : ""}">${n}</button>`).join("")}` +
+    `<button class="qp-kfull" data-kfull="${i}" title="全螢幕K線：顯示更長的範圍，下面只有成交量">⛶</button></span>`;
 }
+// 全螢幕K線：歷史拿全部（/api/fut/hist n=-1），今天這根每 3 秒用這格最新的 1 分K 接上
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-kfull]");
+  if (!b) return;
+  const i = +b.dataset.kfull, c = qCharts[i];
+  if (!c) return;
+  const code = c.code, q = c.histq, m = qKM(i), nm = ($("qpName" + i) || {}).textContent || code;
+  kFullOpen({title: nm, tf: Q_HIST.includes(m) ? m : "5",
+    load: async tf => { const j = await api(`/api/fut/hist?tf=${tf}&n=-1&${q}`);
+      const cc = qCharts[i]; return {...j, bars: cc && cc.code === code ? qMergeToday(j.bars || [], cc.raw || [], tf, j.last_date) : j.bars || []}; },
+    live: (tf, d) => { const cc = qCharts[i]; return cc && cc.code === code && cc.raw ? qMergeToday(d.bars || [], cc.raw, tf, d.last_date) : null; }});
+});
 document.addEventListener("click", e => {
   const b = e.target.closest(".qp-kbtn [data-km]");
   if (!b) return;
@@ -301,6 +314,7 @@ function qChartDraw(i, code, ref, bars, histq){
   const qKMode = qKM(i);   // 這格用哪個模式（五格看盤跟看盤頁各記各的）
   if (c && (c.code !== code || c.mode !== qKMode)) { c.chart.remove(); c = qCharts[i] = null; }
   const kline = qKMode !== "line", hist = Q_HIST.includes(qKMode), daily = hist && qKMode !== "60" && qKMode !== "5";
+  const raw = bars || [];   // 今天的 1 分K（全螢幕K線拿去接歷史）
   let h = null;
   if (hist) {
     h = qHistGet(histq || "code=" + encodeURIComponent(code), qKMode);
@@ -341,6 +355,7 @@ function qChartDraw(i, code, ref, bars, histq){
     let lastW = el.clientWidth;   // 格子原本藏起來（寬 0）時設的顯示範圍會跑掉：出現後再設一次
     new ResizeObserver(() => { const w = el.clientWidth; chart.applyOptions({width: w, height: el.clientHeight}); if (lastW < 50 && w >= 50) c.fit(); lastW = w; }).observe(el);
   }
+  c.raw = raw; c.histq = histq || "code=" + encodeURIComponent(code);
   c.note.textContent = !hist ? "" : h.loading && !(h.bars || []).length ? "載入歷史資料…" : h.error || h.note || "";
   if (ref && c.ref !== ref && !hist) {
     if (c.refLine) c.price.removePriceLine(c.refLine);

@@ -454,6 +454,7 @@ def fut_hist():
     import pandas as pd
     from engine import SPECIAL, last_trading_days, load_special, resample
     tf = request.args.get("tf", "D")
+    full = request.args.get("n") == "-1"   # 全螢幕K線：整段歷史都給
     code, fut = request.args.get("code", ""), request.args.get("fut", "")
     note = ""
     if fut:
@@ -476,7 +477,9 @@ def fut_hist():
             else:
                 import intraday
                 df, _ = intraday.get(code, (engine.names.get(code) or ("", "上市"))[1], tf)
-            if tf == "5":   # 5分K：給最近 10 個交易日（網頁先顯示最近 5 天，可往左拖）
+            if full:
+                pass
+            elif tf == "5":   # 5分K：給最近 10 個交易日（網頁先顯示最近 5 天，可往左拖）
                 df = df[last_trading_days(df["date"], 10)]
             else:
                 df = df.tail(400)
@@ -489,7 +492,7 @@ def fut_hist():
             if tf in ("W", "M"):
                 df = resample(df, tf)
             to_sec = lambda d: int((dt.datetime.strptime(str(d)[:10], "%Y-%m-%d") - dt.datetime(1970, 1, 1)).total_seconds())
-            bars = [[to_sec(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in df.tail(400).itertuples()]
+            bars = [[to_sec(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in (df if full else df.tail(400)).itertuples()]
     except Exception as e:
         traceback.print_exc()
         return jsonify(bars=[], error=f"{type(e).__name__}: {e}")

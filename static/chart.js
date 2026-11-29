@@ -45,12 +45,21 @@ class ChartView {
     const TFS = [["T","走勢"],["D","日"],["W","週"],["M","月"],["60","60分"],["5","5分"]];
     const RNG = [["2m","2個月"],[0,"半年"],[250,"1年"],[750,"3年"],[-1,"全部"]];
     this.bar.innerHTML = TFS.map(([k,l]) => `<button data-tf="${k}" class="${this.tf===k?"on":""}">${l}</button>`).join("") +
-      (this.tf === "D" ? `<span class="sep"></span>` + RNG.map(([k,l]) => `<button data-n="${k}" class="${this.n===k?"on":""}">${l}</button>`).join("") : "");
-    this.bar.querySelectorAll("button").forEach(b => b.onclick = () => {
+      (this.tf === "D" ? `<span class="sep"></span>` + RNG.map(([k,l]) => `<button data-n="${k}" class="${this.n===k?"on":""}">${l}</button>`).join("") : "") +
+      `<span class="sep"></span><button data-full="1" title="全螢幕K線：顯示更長的範圍，下面只有成交量">⛶ 全螢幕</button>`;
+    this.bar.querySelector("[data-full]").onclick = e => { e.stopPropagation(); this.openFull(); };
+    this.bar.querySelectorAll("button:not([data-full])").forEach(b => b.onclick = () => {
       if (b.dataset.tf) this.tf = b.dataset.tf; else this.n = b.dataset.n === "2m" ? "2m" : +b.dataset.n;
       try { localStorage.setItem("tf", JSON.stringify({tf: this.tf})); } catch(e) {}
       this.renderBar(); this.reload();
     });
+  }
+  // 全螢幕K線（kfull.js）：同一檔、整段歷史（n=-1），下面只有成交量
+  openFull(){
+    if (!this.last || !this.last.r) return;
+    const r = this.last.r, code = r.code;
+    kFullOpen({title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
+      load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }});
   }
   url(code){ return `/api/stock/${code}?tf=${this.tf}&n=${this.tf === "D" && this.n !== "2m" ? this.n : 0}`; }
   // 預設顯示範圍：日K「2個月」只顯示最後約 42 根（可以往左拉看更早），其他就整段顯示
