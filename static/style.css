@@ -949,3 +949,10 @@ table.dt-runs th{position:sticky;top:0;background:#0b0b0b;color:#888;font-weight
 table.dt-runs td{text-align:right;padding:0 3px;line-height:15px;white-space:nowrap}
 table.dt-runs tr.live td{background:#1a1a1a}
 table.dt-runs .up{color:#ff3b3b}table.dt-runs .down{color:#00e676}
+
+.dt-ins{font-size:11px;color:#bbb;align-self:center;white-space:nowrap}
+.qp-dt .dt-sub{gap:8px;flex-wrap:wrap}
+table.dt-runs td .k{font-size:10px;margin-left:1px}
+table.dt-runs .yel{color:#ffd600}
+.qp-dt .dt-row:first-child{flex-wrap:nowrap;overflow:hidden}
+.qp-dt .dt-box{padding:1px 2px;gap:4px}
