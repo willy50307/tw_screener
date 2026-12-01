@@ -20,7 +20,10 @@ DLL = r"E:\api\CapitalAPI_2.13.59\元件\x64\SKCOM.dll"   # 設定裡的 capital
 LOGIN_ALREADY = 2003    # SK_WARNING_LOGIN_ALREADY：已經登入過，不算失敗
 READY = 3003            # OnConnection 的 nKind：報價主機準備完成
 DISCONNECT = (3002, 3021, 3033)
-MAX_TICKS = 10          # 逐筆＋五檔最多同時訂 10 檔
+NET_FAIL = (1097,)      # SK_ERROR_TELNET_LOGINSERVER_FAIL：連不到群益登入主機（多半是網路斷線）
+NET_HOSTS = ("www.capital.com.tw", "applquery.capital.com.tw", "order2.capital.com.tw")
+NET_DOWN_MSG = "連不到群益主機（網路可能斷線），網路恢復後會自動重開選股王重新登入"
+MAX_TICKS = 10         # 逐筆＋五檔最多同時訂 10 檔
 REC_DIR = os.path.join(settings.BASE, "data", "recordings")
 
 status = {"state": "off", "msg": "未啟用"}   # off / connecting / ready / error
@@ -198,7 +201,8 @@ def _run():
     global _login_req
     logged, connected, retry_at = False, False, 0
     stuck_since, stuck_tries = None, 0
-    page = {}     # 逐筆：code -> 頁碼 0~9（一頁一檔）
+    net_wait, net_check_at = False, 0   # 網路斷線、等群益主機通了再重開
+    page = {}    # 逐筆：code -> 頁碼 0~9（一頁一檔）
     while True:
         try:
             _pump()
@@ -210,13 +214,34 @@ def _run():
                     stuck_since = None
                     stuck_tries += 1
                     if stuck_tries > 2:
-                        status.update(state="error", msg="群益報價主機一直連不上，自動重開選股王中…")
-                        print("capital:", status["msg"], flush=True)
-                        _restart_app()
-                    status.update(state="error", msg=f"群益報價主機沒回應，第 {stuck_tries} 次重連")
+                        # 整台電腦連不到群益（網路斷線）時重開也沒用，只會一直重開、重開後還登入失敗（12/1 實測）
+                        # → 改成等網路通了再重開
+                        if not _net_ok():
+                            net_wait, net_check_at = True, time.time() + 30
+                            stuck_tries = 0
+                            status.update(state="error", msg=NET_DOWN_MSG)
+                            print("capital:", status["msg"], flush=True)
+                        else:
+                            status.update(state="error", msg="群益報價主機一直連不上，自動重開選股王中…")
+                            print("capital:", status["msg"], flush=True)
+                            _restart_app()
+                    if not net_wait:
+                        status.update(state="error", msg=f"群益報價主機沒回應，第 {stuck_tries} 次重連")
                     retry_at = 0
-            elif status["state"] == "ready":
-                stuck_since, stuck_tries = None, 0
+            elif status["state"] == "ready":   # 群益自己重連成功也算好了
+                stuck_since, stuck_tries, net_wait = None, 0, False
+            if net_wait and _want_on and time.time() > net_check_at:
+                # 網路斷線中：每 30 秒看一次群益主機通了沒，通了就重開選股王（同一程序登入失敗過就登不進去）
+                net_check_at = time.time() + 30
+                if _net_ok():
+                    status.update(state="error", msg="網路恢復，自動重開選股王重新登入群益…")
+                    print("capital:", status["msg"], flush=True)
+                    _restart_app()
+                status.update(state="error", msg=NET_DOWN_MSG)
+                with _lock:   # 指令留到重開；去重避免斷線很久時一直堆
+                    _cmd[:] = list(dict.fromkeys(_cmd))
+                time.sleep(0.05)
+                continue
             if _want_on and not logged and _login_req:   # 只在按開關／改帳號時登入一次（群益失敗 5 次要重開）
                 _login_req = False
                 status.update(state="connecting", msg="登入群益中…")
@@ -226,6 +251,9 @@ def _run():
                 else:
                     status.update(state="error", msg=f"群益登入失敗：{msg(code)}（{code}）")
                     print("capital:", status["msg"], flush=True)
+                    if code in NET_FAIL and not _net_ok():   # 網路斷線造成的登入失敗：等網路通了自動重開
+                        net_wait, net_check_at = True, time.time() + 30
+                        status.update(state="error", msg=NET_DOWN_MSG)
             if _want_on and logged and (not connected or (status["state"] == "error" and time.time() > retry_at)):
                 if connected:
                     quote.SKQuoteLib_LeaveMonitor()
@@ -280,6 +308,18 @@ def _run():
             status.update(state="error", msg=f"群益：{type(e).__name__}: {e}")
             print("capital:", status["msg"], flush=True)
             time.sleep(2)
+
+
+def _net_ok():
+    """這台電腦連得到群益主機嗎（TCP 443，任一台通就算）"""
+    import socket
+    for host in NET_HOSTS:
+        try:
+            with socket.create_connection((host, 443), timeout=3):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def _restart_app():
