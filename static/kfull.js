@@ -13,13 +13,18 @@ function kFullOpen(o){
   const box = document.createElement("div");
   box.className = "kf";
   box.innerHTML = `<div class="kf-head"><b class="kf-title"></b><span class="kf-tf"></span><span class="kf-n"></span>
-    <button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
-    <div class="kf-lg"></div><div class="kf-body"><div class="kf-tools"></div><div class="kf-chart"></div></div>`;
+    <button class="kf-brbtn" title="右邊顯示主力進出：在K線上點一根看那天的分點前15，Shift＋點＝區間，←→ 換日">🏦 主力進出</button><button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
+    <div class="kf-lg"></div><div class="kf-body"><div class="kf-tools"></div><div class="kf-chart"></div><div class="kf-br"></div></div>`;
   document.body.appendChild(box);
   const st = KF = {o, box, tf: KF_TFS.some(x => x[0] === o.tf) ? o.tf : "D", n: (() => { try { return +localStorage.getItem("kfN") || 500; } catch(e) { return 500; } })(), chart: null, seq: 0};
   box.querySelector(".kf-title").textContent = o.title || "";
   box.querySelector(".kf-x").onclick = kFullClose;
   box.querySelector(".kf-mir").onclick = () => { st.mirror = !st.mirror; kfMirror(); };
+  // 主力進出面板（只有個股）：開關記住，打開時跟右側面板一樣用 broker.js 畫
+  st.brBox = box.querySelector(".kf-br");
+  const bb = box.querySelector(".kf-brbtn");
+  if (!o.br) bb.remove();
+  else { bb.onclick = () => kfBrToggle(!st.brOn); kfBrToggle(lsGet("kfBr", "0") === "1", true); }
   st.onKey = e => {
     if (e.target.closest && e.target.closest("input,textarea,select")) return;
     if (e.key === "Escape") { if (!kdEsc()) kFullClose(); }
@@ -32,6 +37,14 @@ function kFullOpen(o){
   st.onFs = () => { if (!document.fullscreenElement && KF === st && st.wasFs && !kdEsc()) kFullClose(); if (document.fullscreenElement) st.wasFs = true; };
   document.addEventListener("fullscreenchange", st.onFs);
   kdInit(); kfBar(); kfLoad();
+}
+function kfBrToggle(on, init){
+  const st = KF; if (!st || !st.o.br) return;
+  st.brOn = !!on;
+  if (!init) lsSet("kfBr", on ? "1" : "0");
+  st.box.querySelector(".kf-brbtn").classList.toggle("on", st.brOn);
+  st.brBox.style.display = st.brOn ? "" : "none";
+  if (st.brOn && typeof brShow === "function") brShow();
 }
 function kFullClose(){
   const st = KF;
@@ -89,6 +102,17 @@ function kfDraw(bars, tf, unit){
     rightPriceScale: {borderColor: "#2a2e39"},
     timeScale: {borderColor: "#2a2e39", rightOffset: 3, minBarSpacing: 0.05, timeVisible: intra, secondsVisible: false},
     crosshair: {mode: 0}, localization: typeof TW_LOCALE !== "undefined" ? TW_LOCALE : undefined});
+  // 主力進出點選的那天／區間塗藍色（K 棒畫在上面）
+  st.brSel = null;
+  if (st.o.br && !intra) {
+    const sel = chart.addSeries(LW.HistogramSeries, {priceScaleId: "brsel", priceLineVisible: false, lastValueVisible: false, color: "rgba(41,98,255,.22)"}, 0);
+    chart.priceScale("brsel").applyOptions({scaleMargins: {top: 0, bottom: 0}, visible: false});
+    st.brSel = rg => { if (KF === st && st.chart === chart && st.bars) sel.setData(brSelData(st.bars.map(b => b[0]), rg, st.o.br, tf)); };
+    chart.subscribeClick(pr => {
+      if (!pr.time || typeof brChartClick !== "function" || (st.draw && st.draw.tool !== "ptr")) return;
+      brChartClick(st.o.br, pr.time, tf, !!(pr.sourceEvent && pr.sourceEvent.shiftKey) || BR_SHIFT);
+    });
+  }
   st.candle = chart.addSeries(LW.CandlestickSeries, {upColor: "#f23645", downColor: "#089981", borderUpColor: "#f23645", borderDownColor: "#089981",
     wickUpColor: "#f23645", wickDownColor: "#089981", priceLineVisible: false});
   st.mas = KF_MAS.map(([n, color]) => chart.addSeries(LW.LineSeries, {color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
@@ -141,6 +165,7 @@ function kfSet(bars, first){
     st.mas[k].setData(bars.map((b, i) => out[i] == null ? {time: b[0]} : {time: b[0], value: out[i]}));
     return out;
   });
+  if (st.brSel) st.brSel(typeof BR_RANGE !== "undefined" ? BR_RANGE : null);
   if (!first && st.show) st.show(null);
 }
 

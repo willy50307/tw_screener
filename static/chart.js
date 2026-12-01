@@ -58,7 +58,7 @@ class ChartView {
   openFull(){
     if (!this.last || !this.last.r) return;
     const r = this.last.r, code = r.code;
-    kFullOpen({key: code, title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
+    kFullOpen({key: code, br: /^\d/.test(code) ? code : null, title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
       load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }});
   }
   url(code){ return `/api/stock/${code}?tf=${this.tf}&n=${this.tf === "D" && this.n !== "2m" ? this.n : 0}`; }
@@ -230,6 +230,20 @@ class ChartView {
         color:"rgba(242,54,69,.13)"}, 0);
       chart.priceScale("shade").applyOptions({scaleMargins:{top:0, bottom:0}, visible:false});
       sh.setData(dates.map(t => ({time:t, value: shades.some(([a,b]) => t >= a && t <= b) ? 1 : 0})));
+    }
+    // 主力進出：點日K／週K／月K某一根 → 右邊顯示那天（那週、那月）的分點前15；Shift＋點＝區間（broker.js）
+    this._brSel = null;
+    if (!intra && /^\d/.test((r && r.code) || "") && c.bars.length) {
+      const bcode = r.code, bts = dates.slice();
+      const sel = chart.addSeries(LW.HistogramSeries, {priceScaleId:"brsel", priceLineVisible:false, lastValueVisible:false,
+        color:"rgba(41,98,255,.22)"}, 0);
+      chart.priceScale("brsel").applyOptions({scaleMargins:{top:0, bottom:0}, visible:false});
+      this._brSel = rg => { if (this.chart === chart) sel.setData(brSelData(bts, rg, bcode, c.tf || "D")); };
+      if (typeof BR_RANGE !== "undefined") this._brSel(BR_RANGE);
+      chart.subscribeClick(pr => {
+        if (!pr.time || typeof brChartClick !== "function") return;
+        brChartClick(bcode, pr.time, c.tf || "D", !!(pr.sourceEvent && pr.sourceEvent.shiftKey) || BR_SHIFT);
+      });
     }
     const candle = chart.addSeries(LW.CandlestickSeries, {
       upColor:"#f23645", downColor:"#089981", borderUpColor:"#f23645", borderDownColor:"#089981",

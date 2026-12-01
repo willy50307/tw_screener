@@ -846,7 +846,20 @@ def options_get():
 @app.get("/api/broker/<code>")
 def broker_stock(code):
     try:
-        d = dict(broker.stock(code, int(request.args.get("days") or 1)))
+        a = request.args
+        days = int(a.get("days") or 1)
+        if a.get("date"):     # 點日K（或日期框）看某一天／某段區間
+            d = dict(broker.pick(code, a["date"], a.get("start") or None, days, a.get("tf") or "D"))
+        else:                 # 最新：先問資料來源最新是哪天，再用同一套算摘要（失敗就用舊的）
+            d = dict(broker.stock(code, 1))
+            if not d.get("error"):
+                p = broker.pick(code, d["date"], None, days)
+                d = dict(p) if not p.get("error") else dict(broker.stock(code, days))
+            if not d.get("error"):
+                d["latest_view"] = True
+        sh = _shares(code)
+        if d.get("vol") and sh:
+            d["turnover"] = round(d["vol"] * 1000 / sh * 100, 2)
         if not d.get("error"):
             try:
                 d["inst"] = chips.stock_inst(code, d["start"], d["date"])

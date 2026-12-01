@@ -5,6 +5,7 @@
 都是點的時候才去查，查過的存進資料庫（broker、broker_hist），30 分鐘內重複查直接用快取
 """
 import datetime as dt
+import json
 import re
 import threading
 import time
@@ -27,6 +28,7 @@ def _init(con):
                                       buy REAL, sell REAL, PRIMARY KEY(date, code, side, rank));
     CREATE TABLE IF NOT EXISTS broker_id(bid TEXT PRIMARY KEY, bhid TEXT, branch TEXT);
     CREATE TABLE IF NOT EXISTS broker_hist(code TEXT, bid TEXT, date TEXT, buy REAL, sell REAL, PRIMARY KEY(code, bid, date));
+    CREATE TABLE IF NOT EXISTS broker_snap(code TEXT, start TEXT, end TEXT, json TEXT, PRIMARY KEY(code, start, end));
     """)
 
 
@@ -104,6 +106,107 @@ def stock(code, days=1):
            "buy": [r for r in rows if r["side"] == "B"], "sell": [r for r in rows if r["side"] == "S"]}
     _mark_dt(out)
     _cache[key] = (time.time(), out)
+    return out
+
+
+_SUM = re.compile(r"(合計買超張數|合計賣超張數|平均買超成本|平均賣超成本)\s*(?:</?[^>]+>|&nbsp;|\s)*([-\d,.]+)")
+
+
+def _parse_sum(h):
+    """表格最下面：合計買超／賣超張數、平均買超／賣超成本"""
+    k = {"合計買超張數": "sb", "合計賣超張數": "ss", "平均買超成本": "cb", "平均賣超成本": "cs"}
+    return {k[a]: _num(b) for a, b in _SUM.findall(h or "")}
+
+
+def _period(con, t, tf, first):
+    """週K／月K：t 那根 K 棒的第一個（first）或最後一個交易日"""
+    d = dt.date.fromisoformat(t)
+    if tf == "W":
+        a = d - dt.timedelta(days=d.weekday())
+        b = a + dt.timedelta(days=6)
+    else:
+        a = d.replace(day=1)
+        b = (a + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    r = con.execute(f"SELECT {'MIN' if first else 'MAX'}(date) FROM prices WHERE code='2330' AND date BETWEEN ? AND ?",
+                    (a.isoformat(), b.isoformat())).fetchone()
+    return r[0] if r and r[0] else t
+
+
+def _range_rows(con, code, start, end):
+    """start～end 的主力進出：先看資料庫存過沒，沒有才去查（過去的日子查到就永久存著）"""
+    r = con.execute("SELECT json FROM broker_snap WHERE code=? AND start=? AND end=?", (code, start, end)).fetchone()
+    if r:
+        return json.loads(r[0])
+    h = _get("/z/zc/zco/zco.djhtm", {"a": code, "e": start, "f": end})
+    if h is None:
+        return None
+    _, rows = _parse_stock(h)
+    out = {"rows": rows, **_parse_sum(h)}
+    now = dt.datetime.now()
+    final = end < now.date().isoformat() or now.hour >= 19
+    if rows:
+        with _lock:
+            con.executemany("INSERT OR REPLACE INTO broker_id VALUES(?,?,?)", [(x["bid"], x["bhid"], x["branch"]) for x in rows])
+            if start == end:
+                con.executemany("INSERT OR REPLACE INTO broker VALUES(?,?,?,?,?,?,?,?)",
+                                [(end, code, x["side"], x["rank"], x["bid"], x["branch"], x["buy"], x["sell"]) for x in rows])
+            if final:
+                con.execute("INSERT OR REPLACE INTO broker_snap VALUES(?,?,?,?)", (code, start, end, json.dumps(out, ensure_ascii=False)))
+            con.commit()
+    return out
+
+
+def pick(code, date, start=None, days=1, tf="D"):
+    """點日K看某天（或某段區間）的主力進出。
+    date＝點的那天（區間結束）；start 有給＝Shift 選的區間起點；沒給就從 date 往前算 days 個交易日
+    tf＝W／M：點的是週K／月K，整週／整個月一起算"""
+    con = connect()
+    _init(con)
+    last = con.execute("SELECT MAX(date) FROM prices WHERE code='2330'").fetchone()[0]
+    end = min(date, last) if last else date
+    if tf in ("W", "M"):
+        start = _period(con, min(start or end, end), tf, True)
+        end = min(_period(con, max(start, end), tf, False), last or end)
+    elif start:
+        start, end = min(start, end), max(start, end)
+    else:
+        td = _trade_days(con, end, max(1, int(days or 1)))
+        end = td[0] if td else end                       # 點到假日就往前找最近的交易日
+        start = td[-1] if td else end
+    cache = ("p", code, start, end)
+    c = _cache.get(cache)
+    if c and time.time() - c[0] < TTL:
+        con.close()
+        return c[1]
+    got = _range_rows(con, code, start, end)
+    if got is None:
+        con.close()
+        return {"error": "連不上資料來源，請稍後再試"}
+    ndays = con.execute("SELECT COUNT(DISTINCT date) FROM prices WHERE code='2330' AND date BETWEEN ? AND ?", (start, end)).fetchone()[0]
+    vol = con.execute("SELECT SUM(volume) FROM prices WHERE code=? AND date BETWEEN ? AND ?", (code, start, end)).fetchone()[0]
+    prv = con.execute("SELECT MAX(date) FROM prices WHERE code='2330' AND date < ?", (end,)).fetchone()[0]
+    nxt = con.execute("SELECT MIN(date) FROM prices WHERE code='2330' AND date > ?", (end,)).fetchone()[0]
+    # 20 日籌碼集中度：以 end 往前 20 個交易日的區間前 15 大
+    td20 = _trade_days(con, end, 20)
+    c20 = None
+    if td20 and (td20[-1], end) != (start, end):
+        g20 = _range_rows(con, code, td20[-1], end)
+        v20 = con.execute("SELECT SUM(volume) FROM prices WHERE code=? AND date BETWEEN ? AND ?", (code, td20[-1], end)).fetchone()[0]
+        if g20 and g20["rows"] and v20:
+            c20 = round(sum(x["buy"] - x["sell"] for x in g20["rows"]) / (v20 / 1000) * 100, 2)
+    con.close()
+    rows = got["rows"]
+    if not rows:
+        msg = "這天的分點資料還沒更新（大約傍晚才有）" if end == last else "這段期間查不到分點資料（資料最早約 2021 年底；ETF、權證可能沒有）"
+        return {"code": code, "date": end, "start": start, "days": ndays, "error": msg, "prev": prv, "next": nxt, "pick": True}
+    out = {"code": code, "date": end, "start": start, "days": ndays, "pick": True, "tf": tf, "prev": prv, "next": nxt, "latest": last,
+           "buy": [r for r in rows if r["side"] == "B"], "sell": [r for r in rows if r["side"] == "S"],
+           "vol": round(vol / 1000) if vol else None, "c20": c20,
+           "cost_b": got.get("cb"), "cost_s": got.get("cs")}
+    if out["vol"] and c20 is None and ndays == 20:
+        out["c20"] = round(sum(r["buy"] - r["sell"] for r in rows) / out["vol"] * 100, 2)
+    _mark_dt(out)
+    _cache[cache] = (time.time(), out)
     return out
 
 
