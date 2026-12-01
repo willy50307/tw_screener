@@ -6,6 +6,7 @@
 const KF_TFS = [["5", "5分"], ["60", "60分"], ["D", "日"], ["W", "週"], ["M", "月"]];
 const KF_NS = [[200, "200根"], [500, "500根"], [1000, "1000根"], [-1, "全部"]];
 const KF_MAS = [[5, "#ff9800"], [20, "#e91e63"], [60, "#00bcd4"]];
+const KF_BB = {n: 20, k: 2, color: "#9c7cff"};   // 布林軌道：20 根、2 倍標準差（中軌就是 MA20）
 let KF = null;
 
 function kFullOpen(o){
@@ -13,13 +14,16 @@ function kFullOpen(o){
   const box = document.createElement("div");
   box.className = "kf";
   box.innerHTML = `<div class="kf-head"><b class="kf-title"></b><span class="kf-tf"></span><span class="kf-n"></span>
-    <button class="kf-brbtn" title="右邊顯示主力進出：在K線上點一根看那天的分點前15，Shift＋點＝區間，←→ 換日">🏦 主力進出</button><button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
+    <button class="kf-brbtn" title="右邊顯示主力進出：在K線上點一根看那天的分點前15，Shift＋點＝區間，←→ 換日">🏦 主力進出</button><button class="kf-bb" title="布林軌道：20 根均線 ± 2 倍標準差（開關會記住）">〰 布林</button><button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
     <div class="kf-lg"></div><div class="kf-body"><div class="kf-tools"></div><div class="kf-chart"></div><div class="kf-br"></div></div>`;
   document.body.appendChild(box);
   const st = KF = {o, box, tf: KF_TFS.some(x => x[0] === o.tf) ? o.tf : "D", n: (() => { try { return +localStorage.getItem("kfN") || 500; } catch(e) { return 500; } })(), chart: null, seq: 0};
   box.querySelector(".kf-title").textContent = o.title || "";
   box.querySelector(".kf-x").onclick = kFullClose;
   box.querySelector(".kf-mir").onclick = () => { st.mirror = !st.mirror; kfMirror(); };
+  st.bbOn = lsGet("kfBB", "0") === "1";
+  box.querySelector(".kf-bb").onclick = () => { st.bbOn = !st.bbOn; lsSet("kfBB", st.bbOn ? "1" : "0"); kfBB(); };
+  box.querySelector(".kf-bb").classList.toggle("on", st.bbOn);
   // 主力進出面板（只有個股）：開關記住，打開時跟右側面板一樣用 broker.js 畫
   st.brBox = box.querySelector(".kf-br");
   const bb = box.querySelector(".kf-brbtn");
@@ -116,6 +120,8 @@ function kfDraw(bars, tf, unit){
   st.candle = chart.addSeries(LW.CandlestickSeries, {upColor: "#f23645", downColor: "#089981", borderUpColor: "#f23645", borderDownColor: "#089981",
     wickUpColor: "#f23645", wickDownColor: "#089981", priceLineVisible: false});
   st.mas = KF_MAS.map(([n, color]) => chart.addSeries(LW.LineSeries, {color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}));
+  const bbOpt = {color: KF_BB.color, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: st.bbOn};
+  st.bb = [chart.addSeries(LW.LineSeries, bbOpt), chart.addSeries(LW.LineSeries, bbOpt)];
   st.vol = chart.addSeries(LW.HistogramSeries, {priceFormat: {type: "volume"}, priceLineVisible: false, lastValueVisible: false}, 1);
   try { chart.panes()[0].setStretchFactor(80); chart.panes()[1].setStretchFactor(20); } catch(e) {}
   st.unit = unit;
@@ -132,6 +138,7 @@ function kfDraw(bars, tf, unit){
       (prev == null ? "" : ` 漲跌<span class="${chg >= 0 ? "up" : "down"}">${chg > 0 ? "+" : ""}${f2(chg)} (${pct > 0 ? "+" : ""}${pct.toFixed(2)}%)</span>`) +
       ` 量 ${Math.round(b[5]).toLocaleString()}${st.unit}　` +
       KF_MAS.map(([n, color], k) => `<span style="color:${color}">MA${n} ${f2(st.maV[k][i])}</span>`).join(" ") +
+      (st.bbOn ? ` <span style="color:${KF_BB.color}">布林上 ${f2(st.bbV[0][i])} 下 ${f2(st.bbV[1][i])}</span>` : "") +
       `　<span class="k">共 ${bs.length.toLocaleString()} 根（滾輪縮放、拖拉看更早）</span>`;
   };
   st.show = show;
@@ -139,6 +146,13 @@ function kfDraw(bars, tf, unit){
   show(null);
   st.fitted = false; kdLoad();
   kfFit(); requestAnimationFrame(kfFit);   // 剛建好時的範圍會被第一次排版蓋掉，下一格再設一次
+}
+// 布林軌道開關
+function kfBB(){
+  const st = KF; if (!st) return;
+  st.box.querySelector(".kf-bb").classList.toggle("on", st.bbOn);
+  if (st.bb) st.bb.forEach(se => se.applyOptions({visible: st.bbOn}));
+  if (st.show) st.show(null);
 }
 // 鏡像翻轉：價格軸上下顛倒（invertScale），K 棒、成交量紅綠對調 → 漲的 K 棒畫成往下的綠K，多頭看起來像空頭。
 // 價格數字還是真的；畫的線用 priceToCoordinate 換算，會自動跟著翻
@@ -165,6 +179,17 @@ function kfSet(bars, first){
     st.mas[k].setData(bars.map((b, i) => out[i] == null ? {time: b[0]} : {time: b[0], value: out[i]}));
     return out;
   });
+  // 布林上下軌：最近 20 根收盤的平均 ± 2 倍標準差（母體標準差，和一般看盤軟體一樣）
+  const {n: bn, k: bk} = KF_BB;
+  st.bbV = [[], []];
+  bars.forEach((b, i) => {
+    if (i < bn - 1) { st.bbV[0].push(null); st.bbV[1].push(null); return; }
+    let s1 = 0, s2 = 0;
+    for (let j = i - bn + 1; j <= i; j++) { s1 += bars[j][4]; s2 += bars[j][4] * bars[j][4]; }
+    const m = s1 / bn, sd = Math.sqrt(Math.max(0, s2 / bn - m * m));
+    st.bbV[0].push(m + bk * sd); st.bbV[1].push(m - bk * sd);
+  });
+  st.bb.forEach((se, k) => se.setData(bars.map((b, i) => st.bbV[k][i] == null ? {time: b[0]} : {time: b[0], value: st.bbV[k][i]})));
   if (st.brSel) st.brSel(typeof BR_RANGE !== "undefined" ? BR_RANGE : null);
   if (!first && st.show) st.show(null);
 }
