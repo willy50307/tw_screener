@@ -877,6 +877,12 @@ table.ol-fair th{top:-10px;background:var(--panel);z-index:2;padding:4px}
 .kf-tf button:hover,.kf-n button:hover{color:#fff;background:#2a2e39}
 .kf-tf button.on,.kf-n button.on{background:#2962ff;color:#fff}
 .kf-note{font-size:12px}
+.kf-sw{position:relative}
+.kf-q{width:150px;background:#1e222d;border:1px solid #2a2e39;color:#fff;border-radius:4px;padding:3px 8px;font:inherit;font-size:12px}
+.kf-q:focus{outline:none;border-color:#2962ff}
+.kf-sugg{display:none;position:absolute;top:100%;left:0;z-index:20;min-width:220px;max-height:360px;overflow:auto;background:#1e222d;border:1px solid #2a2e39;border-radius:4px;margin-top:2px;font-size:13px}
+.kf-sugg>div{padding:4px 10px;cursor:pointer;white-space:nowrap}
+.kf-sugg>div.on,.kf-sugg>div[data-c]:hover{background:#2962ff;color:#fff}
 .kf-bb{background:#1e222d;border:1px solid #2a2e39;color:#ccc;border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit;font-size:12px}
 .kf-bb:hover{color:#fff;background:#2a2e39}
 .kf-bb.on{background:#9c7cff;border-color:#9c7cff;color:#000;font-weight:bold}

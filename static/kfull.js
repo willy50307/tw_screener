@@ -9,11 +9,17 @@ const KF_MAS = [[5, "#ff9800"], [20, "#e91e63"], [60, "#00bcd4"]];
 const KF_BB = {n: 20, k: 2, color: "#9c7cff"};   // 布林軌道：20 根、2 倍標準差（中軌就是 MA20）
 let KF = null;
 
+// 個股的 kFullOpen 參數（個股K 的 ⛶、全螢幕上方換股都用這個）
+function kfStockOpts(code, name, tf){
+  return {key: code, br: /^\d/.test(code) ? code : null, title: name ? `${name}(${code})` : code, tf,
+    load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }};
+}
+
 function kFullOpen(o){
   kFullClose();
   const box = document.createElement("div");
   box.className = "kf";
-  box.innerHTML = `<div class="kf-head"><b class="kf-title"></b><span class="kf-tf"></span><span class="kf-n"></span>
+  box.innerHTML = `<div class="kf-head"><b class="kf-title"></b><span class="kf-sw"><input class="kf-q" placeholder="換股：代號／名稱" title="輸入代號或名稱，Enter 換成第一個（↑↓ 選）"><div class="kf-sugg"></div></span><span class="kf-tf"></span><span class="kf-n"></span>
     <button class="kf-brbtn" title="右邊顯示主力進出：在K線上點一根看那天的分點前15，Shift＋點＝區間，←→ 換日">🏦 主力進出</button><button class="kf-bb" title="布林軌道：20 根均線 ± 2 倍標準差（開關會記住）">〰 布林</button><button class="kf-mir" title="鏡像翻轉：價格軸上下顛倒、K 棒紅綠對調，多頭走勢看起來就像空頭（再按一次恢復）">⇅ 鏡像翻轉</button><span class="kf-note k"></span><button class="kf-x" title="關閉（Esc）">✕ 關閉</button></div>
     <div class="kf-lg"></div><div class="kf-body"><div class="kf-tools"></div><div class="kf-chart"></div><div class="kf-br"></div></div>`;
   document.body.appendChild(box);
@@ -27,8 +33,9 @@ function kFullOpen(o){
   // 主力進出面板（只有個股）：開關記住，打開時跟右側面板一樣用 broker.js 畫
   st.brBox = box.querySelector(".kf-br");
   const bb = box.querySelector(".kf-brbtn");
-  if (!o.br) bb.remove();
-  else { bb.onclick = () => kfBrToggle(!st.brOn); kfBrToggle(lsGet("kfBr", "0") === "1", true); }
+  bb.onclick = () => kfBrToggle(!st.brOn);
+  if (o.br) kfBrToggle(lsGet("kfBr", "0") === "1", true); else bb.style.display = "none";
+  kfSwInit();
   st.onKey = e => {
     if (e.target.closest && e.target.closest("input,textarea,select")) return;
     if (e.key === "Escape") { if (!kdEsc()) kFullClose(); }
@@ -60,6 +67,59 @@ function kFullClose(){
   if (st.chart) st.chart.remove();
   st.box.remove();
   if (document.fullscreenElement) try { document.exitFullscreen(); } catch(e) {}
+  // 在全螢幕換過股：右側主力進出面板回到原本那檔
+  if (st.prevStock !== undefined && window.CUR_PAGE !== "strategy") {
+    window.CUR_STOCK = st.prevStock;
+    if (window.brOnStock && window.CUR_STOCK) brOnStock();
+  }
+}
+// ---------- 全螢幕上方換股 ----------
+function kfSwInit(){
+  const st = KF, q = st.box.querySelector(".kf-q"), sg = st.box.querySelector(".kf-sugg");
+  let idx = -1, timer = 0;
+  const hide = () => { sg.style.display = "none"; };
+  const items = () => [...sg.querySelectorAll("[data-c]")];
+  const go = el => { q.value = ""; hide(); q.blur(); kfSwitch(el.dataset.c, el.dataset.n); };
+  q.oninput = () => {
+    clearTimeout(timer);
+    const v = q.value.trim();
+    if (!v) return hide();
+    timer = setTimeout(async () => {
+      let res = [];
+      try { res = await api(`/api/search?q=${encodeURIComponent(v)}`); } catch(e) {}
+      if (KF !== st || q.value.trim() !== v) return;
+      idx = res.length ? 0 : -1;
+      sg.innerHTML = res.map((s, i) => `<div data-c="${s.code}" data-n="${s.name}" class="${i ? "" : "on"}">${s.code} ${s.name} <span class="k">${s.market || ""}</span></div>`).join("") ||
+        `<div class="k">查無股票</div>`;
+      sg.style.display = "block";
+      items().forEach(el => el.onmousedown = e => { e.preventDefault(); go(el); });
+    }, 150);
+  };
+  q.onkeydown = e => {
+    const it = items();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); if (!it.length) return;
+      idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + it.length) % it.length;
+      it.forEach((el, i) => el.classList.toggle("on", i === idx));
+    } else if (e.key === "Enter") { if (it[idx]) go(it[idx]); }
+    else if (e.key === "Escape") { e.stopPropagation(); q.value = ""; hide(); q.blur(); }
+  };
+  q.onblur = () => setTimeout(hide, 150);
+}
+// 換成另一檔：週期、根數、鏡像、布林、主力進出開關都不變；畫的線讀新那檔自己的
+function kfSwitch(code, name){
+  const st = KF; if (!st || !code) return;
+  st.o = kfStockOpts(code, name, st.tf);
+  st.box.querySelector(".kf-title").textContent = st.o.title;
+  const bb = st.box.querySelector(".kf-brbtn");
+  bb.style.display = st.o.br ? "" : "none";
+  if (st.prevStock === undefined) st.prevStock = window.CUR_STOCK || null;
+  if (window.CUR_PAGE === "strategy" && typeof select === "function") select(code);   // 主頁也跟著換到這檔
+  window.CUR_STOCK = {code, r: {code, name}, page: window.CUR_STOCK ? window.CUR_STOCK.page : ""};
+  if (typeof BR_SEL !== "undefined") BR_SEL = null;
+  st.brBox.style.display = st.brOn && st.o.br ? "" : "none";
+  if (st.brOn && st.o.br && typeof brShow === "function") brShow();
+  kfLoad();
 }
 function kfBar(){
   const st = KF, b = st.box;
@@ -306,7 +366,7 @@ async function kdLoad(){
   kdTools();
   let arr = null;
   try { const j = await api(`/api/kdraw?key=${encodeURIComponent(kdId())}`); if (j && !j.error) arr = j[tf] || []; } catch(e) {}
-  if (KF !== st || st.tf !== tf || st.draw !== d || !st.bars) return;
+  if (KF !== st || kdKey() !== key || st.draw !== d || !st.bars) return;
   let local = [];
   try { local = JSON.parse(localStorage.getItem(key) || "[]"); } catch(e) {}
   const migrate = (arr == null || !arr.length) && local.length;   // 舊版只存在瀏覽器的 → 搬到後端

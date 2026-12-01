@@ -58,8 +58,7 @@ class ChartView {
   openFull(){
     if (!this.last || !this.last.r) return;
     const r = this.last.r, code = r.code;
-    kFullOpen({key: code, br: /^\d/.test(code) ? code : null, title: r.name ? `${r.name}(${code})` : code, tf: this.tf === "T" ? "D" : this.tf,
-      load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }});
+    kFullOpen(kfStockOpts(code, r.name, this.tf === "T" ? "D" : this.tf));
   }
   url(code){ return `/api/stock/${code}?tf=${this.tf}&n=${this.tf === "D" && this.n !== "2m" ? this.n : 0}`; }
   // 預設顯示範圍：日K「2個月」只顯示最後約 42 根（可以往左拉看更早），其他就整段顯示
