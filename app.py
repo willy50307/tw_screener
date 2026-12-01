@@ -1208,6 +1208,47 @@ def notes_save():
     return jsonify(ok=True, updated=now)
 
 
+# ---------- 全螢幕K線畫的圖（每檔、每個週期一份，存在 data/kdraw.json，不進 git）----------
+KDRAW_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "kdraw.json")
+_kdraw_lock = threading.Lock()
+
+
+def load_kdraw():
+    try:
+        with open(KDRAW_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+@app.get("/api/kdraw")
+def kdraw_get():
+    """?key=代號 → {週期: [圖形...]}"""
+    return jsonify(load_kdraw().get(request.args.get("key", ""), {}))
+
+
+@app.post("/api/kdraw")
+def kdraw_save():
+    body = request.get_json() or {}
+    key, tf, shapes = str(body.get("key") or ""), str(body.get("tf") or ""), body.get("shapes") or []
+    if not key or not tf or not isinstance(shapes, list):
+        return jsonify(error="缺 key/tf")
+    with _kdraw_lock:
+        allk = load_kdraw()
+        one = allk.setdefault(key, {})
+        if shapes:
+            one[tf] = shapes
+        else:
+            one.pop(tf, None)
+        if not one:
+            allk.pop(key, None)
+        tmp = KDRAW_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(allk, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, KDRAW_PATH)
+    return jsonify(ok=True)
+
+
 # ---------- PTT 市場情緒 ----------
 mood = {"cache": None, "running": False, "msg": "", "last": None}
 

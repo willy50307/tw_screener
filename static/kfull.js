@@ -217,7 +217,7 @@ function kdTools(){
     KD_COLORS.map(c => `<span data-kc="${c}" class="${c === d.color ? "on" : ""}" style="background:${c}" title="顏色"></span>`).join("") + `</div>`;
   box.querySelectorAll("[data-kt]").forEach(b => b.onclick = () => kdSetTool(b.dataset.kt));
   box.querySelector('[data-ka="undo"]').onclick = kdUndo;
-  box.querySelector('[data-ka="clear"]').onclick = () => { if (!d.shapes.length) return; kdPush(); d.shapes = []; kdSave(); };
+  box.querySelector('[data-ka="clear"]').onclick = () => { if (!d.shapes.length && !(d.hidden || []).length) return; kdPush(); d.shapes = []; d.hidden = []; kdSave(); };
   box.querySelectorAll("[data-kc]").forEach(b => b.onclick = () => {
     d.color = b.dataset.kc; try { localStorage.setItem("kdColor", d.color); } catch(e) {}
     kdTools();
@@ -254,21 +254,47 @@ function kdUndo(){
 function kdAdd(s){ const d = KF.draw; kdPush(); d.shapes.push(s); kdSave(); }
 
 // 存讀：點 → {t: K棒時間, d: 偏移, p}
-const kdKey = () => `kfDraw|${KF.o.key || KF.o.title}|${KF.tf}`;
+// 存在選股王後端 data/kdraw.json（換瀏覽器、清快取都還在），localStorage 留一份備份；
+// 對不到目前 K 棒的圖形（例如 5 分K 已經捲出範圍）先藏起來、存檔時原封不動留著，不會被洗掉
+const kdId = () => KF.o.key || KF.o.title;
+const kdKey = () => `kfDraw|${kdId()}|${KF.tf}`;
 function kdSave(){
-  const st = KF, bs = st.bars; if (!bs || !bs.length) return;
+  const st = KF, bs = st.bars, d = st.draw; if (!bs || !bs.length || !d.loaded) return;
   const enc = pt => { const i = Math.max(0, Math.min(bs.length - 1, Math.round(pt.l))); return {t: bs[i][0], d: +(pt.l - i).toFixed(3), p: pt.p}; };
-  const out = st.draw.shapes.map(s => ({...s, pts: s.pts.map(enc)}));
+  const out = d.shapes.map(s => ({...s, pts: s.pts.map(enc)})).concat(d.hidden || []);
   try { if (out.length) localStorage.setItem(kdKey(), JSON.stringify(out)); else localStorage.removeItem(kdKey()); } catch(e) {}
+  fetch("/api/kdraw", {method: "POST", headers: {"Content-Type": "application/json"}, keepalive: true,
+    body: JSON.stringify({key: kdId(), tf: st.tf, shapes: out})}).catch(() => {});
 }
-function kdLoad(){
-  const st = KF, d = st.draw; d.pend = null; d.hist = []; d.shapes = [];
-  let arr = [];
-  try { arr = JSON.parse(localStorage.getItem(kdKey()) || "[]"); } catch(e) {}
-  d.shapes = arr.map(s => {
-    const pts = s.pts.map(q => st.idx[q.t] == null ? null : {l: st.idx[q.t] + q.d, p: q.p});
-    return pts.every(Boolean) ? {...s, pts} : null;
-  }).filter(Boolean);
+// K 棒時間 → 第幾根：剛好有就用；沒有（資料長度變了、盤中那根還沒收）就找最接近的前一根；比第一根還早 → null（藏起來）
+function kdIdx(t){
+  const st = KF, bs = st.bars;
+  if (st.idx[t] != null) return st.idx[t];
+  if (!bs.length || t < bs[0][0]) return null;
+  let lo = 0, hi = bs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bs[m][0] <= t) lo = m; else hi = m - 1; }
+  return lo;
+}
+async function kdLoad(){
+  const st = KF, d = st.draw, tf = st.tf, key = kdKey();
+  d.pend = null; d.hist = []; d.shapes = []; d.hidden = []; d.loaded = false;
+  kdTools();
+  let arr = null;
+  try { const j = await api(`/api/kdraw?key=${encodeURIComponent(kdId())}`); if (j && !j.error) arr = j[tf] || []; } catch(e) {}
+  if (KF !== st || st.tf !== tf || st.draw !== d || !st.bars) return;
+  let local = [];
+  try { local = JSON.parse(localStorage.getItem(key) || "[]"); } catch(e) {}
+  const migrate = (arr == null || !arr.length) && local.length;   // 舊版只存在瀏覽器的 → 搬到後端
+  if (arr == null || migrate) arr = local;
+  const drawn = d.shapes;                                           // 讀檔中已經先畫的，接在後面
+  d.shapes = [];
+  arr.forEach(s => {
+    const pts = s.pts.map(q => { const i = kdIdx(q.t); return i == null ? null : {l: i + q.d, p: q.p}; });
+    if (pts.every(Boolean)) d.shapes.push({...s, pts}); else d.hidden.push(s);
+  });
+  d.shapes.push(...drawn);
+  d.loaded = true;
+  if (migrate || drawn.length) kdSave();
   kdTools();
 }
 
