@@ -8,6 +8,7 @@ import pandas as pd
 
 import settings
 import intraday
+import livebar
 import usmkt
 from data import connect, load_code, load_prices
 from indicators import add_indicators, indicator_cols, predict_next
@@ -334,13 +335,30 @@ class Engine:
         req_n = n
         n = int(n or (-1 if tf in ("W", "M") else p["chart_days"]))   # 週K／月K 預設整段歷史
         err = None
+        base = g
         if tf == "D" and (n < 0 or n > len(g)):        # 要看比載入範圍更久的日K → 讀完整歷史
             full = self.history(code)
             if len(full) > len(g):
+                base = full
                 df = add_indicators(full, p)
                 sig = run_strategies(df, p)
+        # 盤中：今天這根（資料庫還沒有今天時接上群益／MIS 的即時開高低收）
+        lv = livebar.today(code, self.names[code][1]) if code not in SPECIAL and tf in ("D", "W", "M") else None
+        live_src = None
+        if tf == "D" and lv:
+            b2 = livebar.append_day(base, lv)
+            if len(b2) > len(base):
+                try:
+                    df2 = add_indicators(b2, p)
+                    df, sig, live_src = df2, run_strategies(df2, p), lv["src"]
+                except Exception:
+                    import traceback
+                    traceback.print_exc()
         if tf in ("W", "M"):
-            src = resample(self.history(code), tf)
+            h = self.history(code)
+            h2 = livebar.append_day(h, lv)
+            live_src = lv["src"] if len(h2) > len(h) else None
+            src = resample(h2, tf)
         elif tf in ("60", "5") and code in ("TX", "TXD"):
             # 期交所逐筆成交轉成的分K（近 30 個交易日；TX 含夜盤、TXD 只取日盤 08:45~13:45）
             con = connect()
@@ -352,6 +370,9 @@ class Engine:
             err = None if len(src) else "還沒有台指期分K（每天下午 4 點後自動從期交所抓）"
         elif tf in ("60", "5"):
             src, err = intraday.get(code, self.names[code][1], tf)
+            src, cap = livebar.merge_intra(src, code, tf)
+            if cap:
+                live_src, err = "capital", None
             if code in usmkt.US and len(src) >= 2:   # 美股分K：Yahoo 量是口數，跟日K 一樣乘 1000（畫面除 1000）
                 src = src.assign(volume=src["volume"] * 1000)
         else:
@@ -382,6 +403,8 @@ class Engine:
             keyp = [[a, r2(s_), r2(c_), r2(x_)] for a, s_, c_, x_ in
                     zip(t, shrink.loc[d.index], cross.loc[d.index], di.loc[d.index])]
             next_day = self.na.cal.next_days(self.date, 1)[0] if self.na is not None and row["date"] == self.date else None
+            if live_src and next_day and next_day <= str(t[-1]):   # 今天已經接上即時K棒：明日關鍵價那格就是今天，不另外畫
+                next_day = None
         nsum = None
         if self.na is not None and code not in SPECIAL:
             nsum = self.na.summary(code)
@@ -402,6 +425,7 @@ class Engine:
         return {
             "stats": st,
             "row": row, "notice": nsum, "tf": tf, "error": err, "total": int(len(df)),
+            "live": {"src": live_src, "session": livebar.session()} if code not in SPECIAL else None,
             "vol_unit": SPECIAL[code][2] if code in SPECIAL else None,
             "bars": [[a, r2(o), r2(h), r2(l), r2(c), int(v / vol_div)] for a, o, h, l, c, v in
                      zip(t, d["open"], d["high"], d["low"], d["close"], d["volume"])],
@@ -414,6 +438,30 @@ class Engine:
         }
 
     # ----- 盤中走勢圖（1 分K，Yahoo 只有最近 7 天）：價格、均價線、昨收 -----
+    def live_bars(self, code, tf):
+        """個股K 盤中每幾秒拿一次：最後 3 根（格式跟 chart 的 bars 一樣），沒有即時資料就回空"""
+        if code in SPECIAL or code not in self.names:
+            return {"bars": [], "src": None, "session": livebar.session()}
+        src, ls, lt = None, None, None
+        if tf in ("D", "W", "M"):
+            lv = livebar.today(code, self.names[code][1])
+            if lv:
+                lt = lv.get("t")
+                h = self.groups.get(code)
+                h = self.history(code) if tf != "D" or h is None else h.tail(5)
+                h2 = livebar.append_day(h, lv)
+                if len(h2) > len(h):
+                    src, ls = (h2 if tf == "D" else resample(h2, tf)), lv["src"]
+        elif tf in ("60", "5"):
+            s0, _ = intraday.get(code, self.names[code][1], tf)
+            s1, cap = livebar.merge_intra(s0, code, tf)
+            if cap:
+                src, ls, lt = s1, "capital", dt.datetime.now().strftime("%H:%M:%S")
+        bars = [] if src is None else [[a, r2(o), r2(h_), r2(l), r2(c), int(v / 1000)] for a, o, h_, l, c, v in
+                                       src[["date", "open", "high", "low", "close", "volume"]].tail(3).itertuples(index=False)]
+        bars = [[int(b[0]) if not isinstance(b[0], str) else b[0]] + b[1:] for b in bars]
+        return {"bars": bars, "src": ls, "t": lt, "session": livebar.session()}
+
     def trend(self, code, g, row, day=None):
         out = {"row": row, "tf": "T", "bars": [], "vwap": [], "days": []}
         if code in SPECIAL:

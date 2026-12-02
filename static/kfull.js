@@ -9,10 +9,27 @@ const KF_MAS = [[5, "#ff9800"], [20, "#e91e63"], [60, "#00bcd4"]];
 const KF_BB = {n: 20, k: 2, color: "#9c7cff"};   // 布林軌道：20 根、2 倍標準差（中軌就是 MA20）
 let KF = null;
 
+// 台股盤中（週一～五 08:59～13:36，用這台電腦的時間）：個股K、全螢幕K 盤中才每幾秒更新
+function twLiveSession(){
+  const n = new Date(), hm = n.getHours() * 100 + n.getMinutes();
+  return n.getDay() >= 1 && n.getDay() <= 5 && hm >= 859 && hm <= 1336;
+}
 // 個股的 kFullOpen 參數（個股K 的 ⛶、全螢幕上方換股都用這個）
+// 盤中：每 3 秒問一次，後端 /api/stock/{code}/live 回最後 3 根（群益優先、沒登入用證交所 MIS），接到目前的 K 棒後面
 function kfStockOpts(code, name, tf){
+  let busy = false, got = null;
   return {key: code, br: /^\d/.test(code) ? code : null, title: name ? `${name}(${code})` : code, tf,
-    load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; }};
+    load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; },
+    live: /^\d/.test(code) ? (tf, d) => {
+      if (!twLiveSession()) return null;
+      if (!busy) { busy = true; api(`/api/stock/${code}/live?tf=${tf}`).then(j => { got = {tf, j}; }).catch(() => {}).finally(() => { busy = false; }); }
+      if (!got || got.tf !== tf || !got.j.bars || !got.j.bars.length) return null;
+      const nb = got.j.bars, first = nb[0][0]; got = null;
+      const cur = d.bars || [], L = cur[cur.length - 1];
+      if (L && nb.every(b => cur.some(x => x[0] === b[0] && x.every((v, k) => v === b[k])))) return null;   // 沒變
+      d.bars = [...cur.filter(b => b[0] < first), ...nb];
+      return d.bars;
+    } : null};
 }
 
 function kFullOpen(o){

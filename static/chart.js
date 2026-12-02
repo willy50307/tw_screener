@@ -205,7 +205,7 @@ class ChartView {
     el.style.top = this.off + "px";
     this.lg.style.top = (this.off + 8) + "px";
     this.bar.style.top = (this.off + 6) + "px";
-    clearTimeout(this._tt);
+    clearTimeout(this._tt); clearInterval(this._lt);
     if (c.tf === "T") return this.drawTrend(r, c);
     const chart = this.chart = LW.createChart(el, {
       width: el.clientWidth, height: el.clientHeight,
@@ -384,6 +384,7 @@ class ChartView {
     // 左上角圖例：滑鼠移到哪天顯示那天的數值，點名稱可開關
     const byT = Object.fromEntries(c.bars.map((b, i) => [b[0], i]));
     const eye = on => `<span class="eye">${on ? "👁" : "◌"}</span>`;
+    let lvTag = c.live && c.live.src ? `<span class="src-tag${c.live.src === "capital" ? " cap" : ""}" title="今天這根K棒是盤中即時資料（群益 API；沒登入群益時用證交所 MIS），盤中每 5 秒更新">${c.live.src === "capital" ? "群益" : "MIS"} 即時</span>` : "";
     const show = t => {
       const future = !!(t && c.next_day && t === c.next_day);   // 滑到最右邊「明日」那一格
       const i = byT[t] ?? c.bars.length - 1, b = c.bars[i]; if (!b) return;
@@ -400,7 +401,7 @@ class ChartView {
       const chg = prev ? b[4] - prev : null, pct = prev ? chg / prev * 100 : null;
       const chgTxt = prev == null ? "" : ` 漲跌<span class="${cls(chg)}">${chg > 0 ? "+" : ""}${fmt(chg)} (${pct > 0 ? "+" : ""}${fmt(pct)}%)</span>`;
       this.lg.innerHTML =
-        `<div>${fmtT(b[0])}　<span class="k">${{D:"日K",W:"週K",M:"月K","60":"60分K","5":"5分K"}[c.tf || "D"]}</span>　開<span class="${cc}">${b[1]}</span> 高<span class="${cc}">${b[2]}</span> 低<span class="${cc}">${b[3]}</span> 收<span class="${cc}">${b[4]}</span>${chgTxt} 量${b[5].toLocaleString()}${c.vol_unit || "張"}</div>` +
+        `<div>${fmtT(b[0])}　<span class="k">${{D:"日K",W:"週K",M:"月K","60":"60分K","5":"5分K"}[c.tf || "D"]}</span>　開<span class="${cc}">${b[1]}</span> 高<span class="${cc}">${b[2]}</span> 低<span class="${cc}">${b[3]}</span> 收<span class="${cc}">${b[4]}</span>${chgTxt} 量${b[5].toLocaleString()}${c.vol_unit || "張"} ${lvTag}</div>` +
         (!daily ? "" : `<div class="lg ${VIS.strat?"":"off"}" data-k="strat">${eye(VIS.strat)}<b style="color:#00e676">${stratName}</b></div>`) +
         (!daily ? "" : `<div class="lg ${VIS.kp?"":"off"}" data-k="kp">${eye(VIS.kp)}<b style="color:${KP[0]}">MACD(${p.macd_fast},${p.macd_slow},${p.macd_signal}) 關鍵價預測</b>${kpTxt}</div>`) +
         (trades.length ? `<div class="lg ${VIS.bt?"":"off"}" data-k="bt">${eye(VIS.bt)}<b style="color:#2962ff">回測交易</b> ${trades.length} 筆</div>` : "") +
@@ -447,6 +448,54 @@ class ChartView {
     let frames = 0;
     const tick = () => { if (this._show !== show) return; show(null); if (++frames < 40) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
+
+    // 盤中即時：每 5 秒拿最後 3 根（群益優先、沒登入用 MIS）更新 K 棒、量、均線、布林；MACD 要重新載入才會跟著動
+    // 新的一根直接接在後面；週K／月K 的日期換了（舊的那根不見）就整張重新載入
+    const lcode = r && r.code, ltf = c.tf || "D";
+    if (c.live && c.live.session && /^\d/.test(lcode || "")) {
+      let busy = false;
+      const liveTick = async () => {
+        if (this.chart !== chart || !twLiveSession()) return clearInterval(this._lt);
+        if (busy) return;
+        busy = true;
+        let j;
+        try { j = await api(`/api/stock/${lcode}/live?tf=${ltf}`); } catch(e) { j = null; } finally { busy = false; }
+        if (this.chart !== chart || !j || !j.bars || !j.bars.length) return;
+        const nb = j.bars, first = nb[0][0], nt = new Set(nb.map(b => b[0]));
+        if (c.bars.some(b => b[0] >= first && !nt.has(b[0]))) { clearInterval(this._lt); return this.reload(); }
+        const tag = `<span class="src-tag${j.src === "capital" ? " cap" : ""}" title="今天這根K棒是盤中即時資料，盤中每 5 秒更新">${j.src === "capital" ? "群益" : "MIS"} 即時 ${j.t || ""}</span>`;
+        const changed = nb.some(b => { const i = byT[b[0]]; return i == null || c.bars[i].some((v, k) => v !== b[k]); });
+        if (!changed && tag === lvTag) return;
+        lvTag = tag;
+        if (changed) {
+          c.bars.splice(0, c.bars.length, ...c.bars.filter(b => b[0] < first), ...nb);
+          c.bars.forEach((b, i) => byT[b[0]] = i);
+          dates.splice(0, dates.length, ...c.bars.map(b => b[0]));
+          candle.setData(c.bars.map(([t,o,h,l,cl]) => ({time:t, open:o, high:h, low:l, close:cl})));
+          vol.setData(c.bars.map(([t,o,h,l,cl,v]) => ({time:t, value:v, color: cl >= o ? "rgba(242,54,69,.6)" : "rgba(8,153,129,.6)"})));
+          // 均線、布林只重算新進來這幾根（跟後端一樣：收盤的簡單平均、樣本標準差）
+          const cl = c.bars.map(b => b[4]);
+          const win = (i, n) => i + 1 < n ? null : cl.slice(i - n + 1, i + 1);
+          const put = (arr, t, v) => { if (v == null) return; const x = arr.find(a => a[0] === t); if (x) x[1] = v; else arr.push([t, v]); };
+          nb.forEach(b => {
+            const i = byT[b[0]];
+            MAS.forEach(([k]) => { const w = win(i, +k.slice(2)); put(c[k], b[0], w && +(w.reduce((a, x) => a + x, 0) / w.length).toFixed(2)); });
+            const w = win(i, 20);
+            if (w) {
+              const m = w.reduce((a, x) => a + x, 0) / 20, sd = Math.sqrt(w.reduce((a, x) => a + (x - m) ** 2, 0) / 19);
+              put(c.bbu, b[0], +(m + 2 * sd).toFixed(2)); put(c.bbd, b[0], +(m - 2 * sd).toFixed(2));
+            }
+          });
+          items.forEach(it => {
+            const src = it.k === "bb" ? [c.bbu, c.bbd] : [c[it.k]];
+            src.forEach((arr, k) => { it.series[k].setData(arr.map(([t, v]) => ({time:t, value:v}))); it.vals[k] = toMap(arr); });
+          });
+          this.nbars = c.bars.length;
+        }
+        show(null);
+      };
+      this._lt = setInterval(liveTick, 5000);
+    }
   }
 }
 window.addEventListener("resize", () => ChartView.resizeAll());

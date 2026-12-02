@@ -198,6 +198,16 @@ def stock(code):
     return (jsonify(c), 200) if c else (jsonify(error="查無資料"), 404)
 
 
+@app.get("/api/stock/<code>/live")
+def stock_live(code):
+    """個股K／全螢幕K 盤中每幾秒更新最後幾根（群益優先、沒登入用證交所 MIS）"""
+    try:
+        return jsonify(engine.live_bars(code, request.args.get("tf", "D")))
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify(bars=[], src=None, error=f"{type(e).__name__}: {e}")
+
+
 @app.get("/api/stats")
 def stats_table():
     """數據篩選頁：全市場最新一天的統計（連漲、均量比、月線斜率、外資連買…）"""
