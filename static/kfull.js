@@ -10,18 +10,25 @@ const KF_BB = {n: 20, k: 2, color: "#9c7cff"};   // 布林軌道：20 根、2 �
 let KF = null;
 
 // 台股盤中（週一～五 08:59～13:36，用這台電腦的時間）：個股K、全螢幕K 盤中才每幾秒更新
-function twLiveSession(){
-  const n = new Date(), hm = n.getHours() * 100 + n.getMinutes();
-  return n.getDay() >= 1 && n.getDay() <= 5 && hm >= 859 && hm <= 1336;
+// 台指期 TX／TXD：日盤 08:45～13:45，TX 再加夜盤 15:00～隔天 05:00
+function twLiveSession(code){
+  const n = new Date(), hm = n.getHours() * 100 + n.getMinutes(), wd = n.getDay();
+  if (code === "TX" || code === "TXD") {
+    const day = wd >= 1 && wd <= 5 && hm >= 844 && hm <= 1346;
+    const night = (wd >= 1 && wd <= 5 && hm >= 1500) || (wd >= 2 && wd <= 6 && hm <= 501);
+    return day || (code === "TX" && night);
+  }
+  return wd >= 1 && wd <= 5 && hm >= 859 && hm <= 1336;
 }
+const twLiveCode = code => /^\d/.test(code || "") || code === "TX" || code === "TXD";
 // 個股的 kFullOpen 參數（個股K 的 ⛶、全螢幕上方換股都用這個）
 // 盤中：每 3 秒問一次，後端 /api/stock/{code}/live 回最後 3 根（群益優先、沒登入用證交所 MIS），接到目前的 K 棒後面
 function kfStockOpts(code, name, tf){
   let busy = false, got = null;
   return {key: code, br: /^\d/.test(code) ? code : null, title: name ? `${name}(${code})` : code, tf,
     load: async tf => { const c = await api(`/api/stock/${code}?tf=${tf}&n=-1`); return {bars: c.bars || [], error: c.error, unit: c.vol_unit || "張"}; },
-    live: /^\d/.test(code) ? (tf, d) => {
-      if (!twLiveSession()) return null;
+    live: twLiveCode(code) ? (tf, d) => {
+      if (!twLiveSession(code)) return null;
       if (!busy) { busy = true; api(`/api/stock/${code}/live?tf=${tf}`).then(j => { got = {tf, j}; }).catch(() => {}).finally(() => { busy = false; }); }
       if (!got || got.tf !== tf || !got.j.bars || !got.j.bars.length) return null;
       const nb = got.j.bars, first = nb[0][0]; got = null;

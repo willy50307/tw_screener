@@ -452,10 +452,10 @@ class ChartView {
     // 盤中即時：每 5 秒拿最後 3 根（群益優先、沒登入用 MIS）更新 K 棒、量、均線、布林；MACD 要重新載入才會跟著動
     // 新的一根直接接在後面；週K／月K 的日期換了（舊的那根不見）就整張重新載入
     const lcode = r && r.code, ltf = c.tf || "D";
-    if (c.live && c.live.session && /^\d/.test(lcode || "")) {
+    if (c.live && c.live.session && twLiveCode(lcode)) {
       let busy = false;
       const liveTick = async () => {
-        if (this.chart !== chart || !twLiveSession()) return clearInterval(this._lt);
+        if (this.chart !== chart || !twLiveSession(lcode)) return clearInterval(this._lt);
         if (busy) return;
         busy = true;
         let j;

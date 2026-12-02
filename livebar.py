@@ -22,10 +22,22 @@ def active():
     return n.weekday() < 5 and "09:00" <= n.strftime("%H:%M") <= "16:00"
 
 
-def session():
-    """盤中（網頁要不要每幾秒更新）"""
+FUT = ("TX", "TXD")   # 台指期（個股K 輸入 TX／TXD）
+
+
+def now_sec():
+    return int((_now() - dt.datetime(1970, 1, 1)).total_seconds())
+
+
+def session(code=""):
+    """盤中（網頁要不要每幾秒更新）。台指期：日盤 08:45～13:45；TX 再加夜盤 15:00～隔天 05:00"""
     n = _now()
-    return n.weekday() < 5 and "08:59" <= n.strftime("%H:%M") <= "13:36"
+    hm, wd = n.strftime("%H:%M"), n.weekday()
+    if code in FUT:
+        day = wd < 5 and "08:44" <= hm <= "13:46"
+        night = (wd < 5 and hm >= "15:00") or (1 <= wd <= 5 and hm <= "05:01")
+        return day or (code == "TX" and night)
+    return wd < 5 and "08:59" <= hm <= "13:36"
 
 
 def _cap_quote(code):
@@ -82,6 +94,30 @@ def append_day(df, lv):
         if k in df.columns:
             row[k] = df[k].iloc[-1]
     return pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+
+
+def merge_fut(src, code, tf):
+    """台指期 5／60 分K：資料庫（期交所每天下午抓）後面接上群益 TX00 逐筆組的分K（含夜盤；TXD 只留日盤）。
+    回傳 (DataFrame, 有沒有接上群益)"""
+    if not capital.ready():
+        return src, False
+    b = capital.bars_1m("TX00")
+    if b is None or not len(b):
+        return src, False
+    if code == "TXD":
+        s = b["date"] % 86400
+        b = b[(s >= 8 * 3600 + 45 * 60) & (s < 13 * 3600 + 45 * 60)]
+        if not len(b):
+            return src, False
+    P = 300 if tf == "5" else 3600
+    off = int(src["date"].iloc[-1]) % P if src is not None and len(src) else (0 if tf == "5" else 2700)   # 60分K 從 08:45 / 15:45 切
+    k = b["date"] - ((b["date"] - off) % P)
+    g = b.assign(k=k).groupby("k")
+    agg = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
+                        "close": g["close"].last(), "volume": g["volume"].sum()}).reset_index().rename(columns={"k": "date"})
+    first = int(agg["date"].iloc[0])
+    old = src[src["date"] < first] if src is not None and len(src) else pd.DataFrame(columns=agg.columns)
+    return pd.concat([old[["date", "open", "high", "low", "close", "volume"]], agg], ignore_index=True), True
 
 
 def merge_intra(src, code, tf):

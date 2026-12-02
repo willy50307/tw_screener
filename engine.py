@@ -38,12 +38,21 @@ SPECIAL = {"TX": ("台指期 近月 全盤(夜盤+日盤)", "期貨", "口"), "T
 SPECIAL.update({c: (n, m, u) for c, (_, n, m, u) in usmkt.US.items()})   # 美股：NQ 小那斯達克、ES 小標普、YM 小道瓊、SOX 費半
 
 
-def _tx_live(f):
+def _tx_live(f, code="TX"):
     try:
         import futures
         lv = futures.tx_live()
+        if lv is None:   # 日盤時段：今天日盤（TX 全盤再併今天凌晨收的夜盤：開＝夜盤開、高低含夜盤、量相加）
+            dl = futures.tx_day_live()
+            if dl and dl.get("day"):
+                d, n = dl["day"], dl.get("night")
+                if code == "TX" and n and n[0] == d[0]:
+                    d = (d[0], n[1], max(d[2], n[2]), min(d[3], n[3]), d[4], d[5] + n[5])
+                lv = {"day": d}
+        elif code == "TXD":
+            lv = {"day": lv.get("day")}
     except Exception as e:
-        print("台指期夜盤即時抓取失敗", e)
+        print("台指期即時抓取失敗", e)
         return f
     if not lv or not len(f):
         return f
@@ -88,8 +97,8 @@ def load_special(code, fetch=True):
                 day["volume"] = day["volume"] + n["volume"].fillna(0)
             f = day.reset_index()[["date", "open", "high", "low", "close", "volume"]]
             f["volume"] = f["volume"] * 1000
-            if code == "TX":      # 夜盤進行中（資料庫要隔天下午才有）：用期交所即時行情接上「下一個交易日」這根
-                f = _tx_live(f)
+            # 夜盤進行中（資料庫要隔天下午才有）：用期交所即時行情接上「下一個交易日」這根；日盤時段接上今天
+            f = _tx_live(f, code)
         else:
             f = pd.read_sql("SELECT date, open, high, low, close, amount AS volume FROM taiex_k ORDER BY date", con)
             f["volume"] = f["volume"].fillna(0) / 1e8 * 1000
@@ -359,6 +368,8 @@ class Engine:
             h2 = livebar.append_day(h, lv)
             live_src = lv["src"] if len(h2) > len(h) else None
             src = resample(h2, tf)
+            if code in livebar.FUT:
+                live_src = "mis"
         elif tf in ("60", "5") and code in ("TX", "TXD"):
             # 期交所逐筆成交轉成的分K（近 30 個交易日；TX 含夜盤、TXD 只取日盤 08:45~13:45）
             con = connect()
@@ -367,6 +378,9 @@ class Engine:
             if code == "TXD" and len(src):
                 hm = pd.to_datetime(src["date"], unit="s").dt.strftime("%H:%M")
                 src = src[(hm >= "08:45") & (hm < "13:45")].reset_index(drop=True)
+            src, cap = livebar.merge_fut(src, code, tf)
+            if cap:
+                live_src = "capital"
             err = None if len(src) else "還沒有台指期分K（每天下午 4 點後自動從期交所抓）"
         elif tf in ("60", "5"):
             src, err = intraday.get(code, self.names[code][1], tf)
@@ -425,7 +439,8 @@ class Engine:
         return {
             "stats": st,
             "row": row, "notice": nsum, "tf": tf, "error": err, "total": int(len(df)),
-            "live": {"src": live_src, "session": livebar.session()} if code not in SPECIAL else None,
+            "live": {"src": live_src or ("mis" if code in livebar.FUT else None), "session": livebar.session(code)}
+                    if code not in SPECIAL or code in livebar.FUT else None,
             "vol_unit": SPECIAL[code][2] if code in SPECIAL else None,
             "bars": [[a, r2(o), r2(h), r2(l), r2(c), int(v / vol_div)] for a, o, h, l, c, v in
                      zip(t, d["open"], d["high"], d["low"], d["close"], d["volume"])],
@@ -440,10 +455,25 @@ class Engine:
     # ----- 盤中走勢圖（1 分K，Yahoo 只有最近 7 天）：價格、均價線、昨收 -----
     def live_bars(self, code, tf):
         """個股K 盤中每幾秒拿一次：最後 3 根（格式跟 chart 的 bars 一樣），沒有即時資料就回空"""
-        if code in SPECIAL or code not in self.names:
+        if (code in SPECIAL and code not in livebar.FUT) or (code not in self.names and code not in livebar.FUT):
             return {"bars": [], "src": None, "session": livebar.session()}
         src, ls, lt = None, None, None
-        if tf in ("D", "W", "M"):
+        if code in livebar.FUT:   # 台指期：日／週／月K 用期交所 MIS 即時（夜盤算下一個交易日），分K 用群益 TX00 逐筆
+            if not livebar.session(code):
+                pass
+            elif tf in ("D", "W", "M"):
+                f = load_special(code)
+                if f is not None and len(f):
+                    src, ls, lt = (f if tf == "D" else resample(f, tf)), "mis", dt.datetime.now().strftime("%H:%M:%S")
+            elif tf in ("60", "5"):
+                con = connect()
+                s0 = pd.read_sql("SELECT ts AS date, open, high, low, close, volume FROM intraday WHERE code='TX' AND tf=? AND ts > ? ORDER BY ts",
+                                 con, params=(tf, livebar.now_sec() - 5 * 86400))
+                con.close()
+                s1, cap = livebar.merge_fut(s0, code, tf)
+                if cap:
+                    src, ls, lt = s1, "capital", dt.datetime.now().strftime("%H:%M:%S")
+        elif tf in ("D", "W", "M"):
             lv = livebar.today(code, self.names[code][1])
             if lv:
                 lt = lv.get("t")
@@ -460,7 +490,7 @@ class Engine:
         bars = [] if src is None else [[a, r2(o), r2(h_), r2(l), r2(c), int(v / 1000)] for a, o, h_, l, c, v in
                                        src[["date", "open", "high", "low", "close", "volume"]].tail(3).itertuples(index=False)]
         bars = [[int(b[0]) if not isinstance(b[0], str) else b[0]] + b[1:] for b in bars]
-        return {"bars": bars, "src": ls, "t": lt, "session": livebar.session()}
+        return {"bars": bars, "src": ls, "t": lt, "session": livebar.session(code)}
 
     def trend(self, code, g, row, day=None):
         out = {"row": row, "tf": "T", "bars": [], "vwap": [], "days": []}

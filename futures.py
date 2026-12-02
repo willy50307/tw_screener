@@ -99,6 +99,8 @@ def _mis(kind, session):
     old = _last.get(key, (0, []))
     if session == "0" and _session() == "1" and time.time() - old[0] < 600:
         return kind, old[1], session      # 夜盤時日盤資料不會再變，10 分鐘抓一次就好
+    if session == "1" and _session() == "0" and old[1] and time.time() - old[0] < 600:
+        return kind, old[1], session      # 日盤時夜盤資料也不會再變
     if time.time() < _cool["until"]:
         return kind, old[1], session
     try:
@@ -233,6 +235,36 @@ def _wd_next(d):
     return d
 
 
+_txd = {"t": 0, "v": None}
+
+
+def tx_day_live():
+    """日盤時段（08:30～14:50）近月今天的行情：{"day": 今天日盤, "night": 今天凌晨收的夜盤（也歸今天）}，
+    格式同 tx_live；個股K 看台指期盤中跟著動用（tx_live 夜盤以外回 None，波浪頁也在用，所以另開一個）"""
+    now = dt.datetime.now()
+    if _session() != "0" or now.weekday() >= 5:
+        return None
+    if time.time() - _txd["t"] < 10:
+        return _txd["v"]
+    _txd["t"] = time.time()
+    with _lock:
+        day = _mis("1", "0")[1]
+        night = _mis("1", "1")[1]
+    syms = [x["SymbolID"][:-2] for x in day if re.fullmatch(r"TXF[A-L]\d-F", x.get("SymbolID", ""))]
+    if not syms:
+        _txd["v"] = None
+        return None
+    near = min(syms, key=lambda s: _ym(s)[1])
+
+    def bar(lst, sid):
+        x = next((x for x in lst if x.get("SymbolID") == sid), None)
+        o, h, l, c, v = (_f(x.get(k)) if x else None for k in ("COpenPrice", "CHighPrice", "CLowPrice", "CLastPrice", "CTotalVolume"))
+        return (now.date().isoformat(), o, h, l, c, v or 0) if o and h and l and c else None
+
+    _txd["v"] = {"day": bar(day, near + "-F"), "night": bar(night, near + "-M")}
+    return _txd["v"]
+
+
 def tx_live():
     """台指期近月目前的行情（期交所 MIS，免費）。夜盤 15:00～隔天 05:00 歸屬下一個交易日（期交所規定），
     所以夜盤這根的日期是下一個交易日；15:00 後資料庫還沒有今天日盤時也一併給今天日盤。
@@ -241,7 +273,7 @@ def tx_live():
     now = dt.datetime.now()
     if _session() != "1" or dt.time(14, 50) <= now.time() < dt.time(15, 0):
         return None
-    if time.time() - _txl["t"] < 20:
+    if time.time() - _txl["t"] < 6:   # 個股K 看台指期每幾秒問一次
         return _txl["v"]
     _txl["t"] = time.time()
     with _lock:
