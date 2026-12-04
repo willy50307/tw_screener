@@ -433,21 +433,25 @@ def tick_stats(ticks):
 
 
 def slots5(ticks, n=5):
-    """當沖神器：逐筆每 n 秒一格 → [[格開始秒, 外盤量, 內盤量, 總量, 最後價]]（成交在賣價以上 = 外盤、買價以下 = 內盤）；
-    連次、點燈、竭盡在網頁算（static/daytrade.js），重播也用同一套"""
+    """當沖神器：逐筆每 n 秒一格 → [[格開始秒, 外盤量, 內盤量, 總量, 最後價, 外盤最大單筆, 內盤最大單筆, 最高價, 最低價]]
+    （成交在賣價以上 = 外盤、買價以下 = 內盤）；連次、點燈、竭盡在網頁算（static/daytrade.js），重播也用同一套"""
     by = {}
     for t in ticks:
         s = t[0] - t[0] % n
         p, q, b, a = t[1], t[2], t[3], t[4]
         o = by.get(s)
         if o is None:
-            o = by[s] = [s, 0, 0, 0, p]
+            o = by[s] = [s, 0, 0, 0, p, 0, 0, p, p]
         if a > 0 and p >= a:
             o[1] += q
+            o[5] = max(o[5], q)
         elif b > 0 and p <= b:
             o[2] += q
+            o[6] = max(o[6], q)
         o[3] += q
         o[4] = p
+        o[7] = max(o[7], p)
+        o[8] = min(o[8], p)
     return [by[k] for k in sorted(by)]
 
 

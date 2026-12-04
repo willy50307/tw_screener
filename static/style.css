@@ -960,6 +960,8 @@ table.dt-runs tr.live td{background:#1a1a1a}
 table.dt-runs .up{color:#ff3b3b}table.dt-runs .down{color:#00e676}
 
 .dt-ins{font-size:11px;color:#bbb;align-self:center;white-space:nowrap}
+.dt-warn{color:#111;background:#ffd600;border-radius:3px;padding:0 3px;font-size:11px;font-weight:bold;margin-left:2px;white-space:nowrap}
+body.dt-orig .dt-brk{opacity:.35;pointer-events:none}
 .qp-dt .dt-sub{gap:8px;flex-wrap:wrap}
 table.dt-runs td .k{font-size:10px;margin-left:1px}
 table.dt-runs .yel{color:#ffd600}

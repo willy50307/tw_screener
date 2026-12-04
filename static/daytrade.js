@@ -10,24 +10,31 @@
 //         只有爆量、連次還不夠 → 連量畫圈圈。
 //   竭盡：亮著的紅燈被一格內盤打斷 = 買盤竭盡（多單出場／找空點）；綠燈被外盤打斷 = 賣盤竭盡。
 //   收盤集合競價那筆自己算一格。只是提醒工具，不會下單。
+// 2026-12-04 加（willy 錄的小哥 7/11 直播確認原版定義）：
+//   原版：連次有正負，每 5 秒外盤多 +1、內盤多 −1，只要一格反方向贏就翻號（= 打斷門檻 0%），勾「原版」就是這套。
+//   三個提早警示（點燈提醒打勾才有）：
+//     （大單、漲不動都只在已經點燈的段提醒；沒點燈的段照樣記在紀錄表／CSV）
+//     大單：連外期間某一筆內盤成交 ≥ max(大單張數, 這段每格平均量 × 倍數)，就算那格外盤還是贏也提醒（拉上去有人倒大單）；連內期間反過來看外盤大單（有人承接）。
+//     漲不動／跌不動：這段已經連到點燈的次數，主動方還在贏，但連續 N 格沒創新高（連內 = 沒創新低）。
+//     竭盡強度：翻號那幾格的量 ÷ 這段每格平均量，越大越像真的竭盡（環宇-KY(4991) 7/11 −1 次 390 張那種）。
 // 只算「已經走完」的 5 秒格，正在跑的那 5 秒不算，燈號才不會一下亮一下滅。
 const DT_SEC = 5;
 const DT_WAVE_N = 5;   // 連次至少這麼多才算一波（第幾波、量比上波用）
-const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3, brk: 50, win: 30};   // brk/win = 反方向累積到最近 win 秒量的 brk% 才打斷   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
+const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3, brk: 50, win: 30, orig: false, bigQ: 50, bigX: 1, stall: 6};   // brk/win = 反方向累積到最近 win 秒量的 brk% 才打斷   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
 const dtRuns = {};   // 代號 -> {name, runs}：最近算出來的每一段，匯出 CSV 用
 let dtOpt = (() => { try { return {...DT_DEF, ...JSON.parse(localStorage.getItem("dtOpt") || "{}")}; } catch(e) { return {...DT_DEF}; } })();
 const dtSave = () => { try { localStorage.setItem("dtOpt", JSON.stringify(dtOpt)); } catch(e) {} };
 const dtSeen = {};   // 代號 -> Set（已經提醒過的事件），第一次畫的時候舊事件全部當作看過
 let dtLog = [];      // 最近的提醒（最上面那列顯示）
 
-// 逐筆 [[秒,價,量,買,賣,…]] → 5 秒格 [[格開始秒, 外盤量, 內盤量, 總量, 最後價]]（跟 capital.slots5 一樣，重播時用）
+// 逐筆 [[秒,價,量,買,賣,…]] → 5 秒格 [[格開始秒, 外盤量, 內盤量, 總量, 最後價, 外盤最大單筆, 內盤最大單筆, 最高, 最低]]（跟 capital.slots5 一樣，重播時用）
 function dtSlots(ticks){
   const by = new Map();
   for (const t of ticks) {
     const s = t[0] - t[0] % DT_SEC, [, p, q, b, a] = t;
-    let o = by.get(s); if (!o) by.set(s, o = [s, 0, 0, 0, p]);
-    if (a > 0 && p >= a) o[1] += q; else if (b > 0 && p <= b) o[2] += q;
-    o[3] += q; o[4] = p;
+    let o = by.get(s); if (!o) by.set(s, o = [s, 0, 0, 0, p, 0, 0, p, p]);
+    if (a > 0 && p >= a) { o[1] += q; o[5] = Math.max(o[5], q); } else if (b > 0 && p <= b) { o[2] += q; o[6] = Math.max(o[6], q); }
+    o[3] += q; o[4] = p; o[7] = Math.max(o[7], p); o[8] = Math.min(o[8], p);
   }
   return [...by.values()].sort((x, y) => x[0] - y[0]);
 }
@@ -42,27 +49,41 @@ const dtNow = () => Math.floor(Date.now() / 1000 - new Date().getTimezoneOffset(
 //            第幾波（同方向上一段被這段破低／過高就 +1，不然從 1 重算）、量比上波（這段連量 ÷ 同方向上一段連量）
 function dtCalc(slots, now, opt = dtOpt){
   const ev = [], last = {o: null, i: null}, runs = [], prev = {o: null, i: null};
-  const W = Math.max(DT_SEC, opt.win || 30), B = (opt.brk ?? 50) / 100;
+  const W = Math.max(DT_SEC, opt.win || 30), B = opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
   let cum = 0, run = null, avg5 = null, pend = [];
   const mk = (side, s, p) => ({side, n: 0, vol: 0, ov: 0, iv: 0, ins: 0, insN: 0, start: s, p0: p, lo: p, hi: p, lit: false, spike: false,
-                               maxRatio: null, cs: [], prevSame: prev[side]});
-  const add = (r, x, counted) => {   // x = [秒, 外, 內, 量, 價, 當時5秒均量]
+                               maxRatio: null, cs: [], prevSame: prev[side], ext2: null, stallN: 0, stalled: false, big: 0, bigMax: 0});
+  const add = (r, x, counted) => {   // x = [秒, 外, 內, 量, 價, 當時5秒均量, 外盤最大單筆, 內盤最大單筆, 最高, 最低]
     r.ov += x[1]; r.iv += x[2]; r.p = x[4]; r.lo = Math.min(r.lo, x[4]); r.hi = Math.max(r.hi, x[4]);
     if (!counted) return;
+    // 大單警示：主動方這格還是贏，但裡面有反方向的單筆大單（連外看內盤大單 = 有人倒貨；連內看外盤大單 = 有人承接）
+    const opp = r.side === "o" ? x[7] : x[6], per = r.n ? r.vol / r.n : 0;
+    if (opp && r.n >= Math.ceil(opt.n / 2) && opp >= Math.max(opt.bigQ, opt.bigX * per)) {
+      r.big++; r.bigMax = Math.max(r.bigMax, opp);
+      if (opt.lamp && (r.lit || r.n >= opt.n)) ev.push({t: x[0], kind: "big", side: r.side, n: r.n, vol: r.vol, p: x[4], q: opp, per});
+    }
+    // 漲不動／跌不動：主動方還在贏，但連續幾格沒創新高（連內 = 新低）
+    const hw = x[8] ?? x[4], lw = x[9] ?? x[4];
+    if (r.ext2 == null || (r.side === "o" ? hw > r.ext2 : lw < r.ext2)) { r.ext2 = r.side === "o" ? hw : lw; r.stallN = 0; r.stalled = false; }
+    else r.stallN++;
     r.n++; r.vol += x[3]; r.t = x[0]; r.pc = x[4]; r.avg5 = x[5]; r.cs.push([x[0], x[3]]);
     r.ratio = x[5] ? r.vol / r.n / x[5] : null;
     if (r.ratio != null) r.maxRatio = Math.max(r.maxRatio ?? 0, r.ratio);
     r.spike = r.ratio != null && r.ratio >= opt.m;
     if (opt.lamp && !r.lit && r.n >= opt.n && r.spike) { r.lit = true; ev.push({t: x[0], kind: "lit", side: r.side, n: r.n, vol: r.vol, p: x[4], ratio: r.ratio}); }
+    if (!r.stalled && r.lit && r.stallN >= opt.stall) {   // 爆量（點燈）之後才算「爆量漲不動」
+      r.stalled = true;
+      if (opt.lamp) ev.push({t: x[0], kind: "stall", side: r.side, n: r.n, vol: r.vol, p: x[4], k: r.stallN, ext: r.ext2});
+    }
   };
   const close = r => { dtFin(r); runs.push(r); last[r.side] = r; if (r.n >= DT_WAVE_N) prev[r.side] = r; };   // 太短的段不當「上一波」
-  for (const [s, o, i, v, p] of slots) {
+  for (const [s, o, i, v, p, bo, bi, hw, lw] of slots) {
     if (s + DT_SEC > now) break;
     // 今天到上一格為止每 5 秒平均量：09:00 開盤到現在經過幾格（13:25~13:30 收盤集合競價前沒有成交，最多算到 13:25 再加收盤那格）
     const d9 = s - s % 86400 + 9 * 3600, el = Math.floor((Math.min(s, d9 + 16500) - d9) / DT_SEC);
     avg5 = el >= 12 && cum > 0 ? cum / el : null;   // 開盤第一分鐘還沒有基準
     cum += v;
-    const side = o > i ? "o" : i > o ? "i" : null, x = [s, o, i, v, p, avg5];
+    const side = o > i ? "o" : i > o ? "i" : null, x = [s, o, i, v, p, avg5, bo || 0, bi || 0, hw ?? p, lw ?? p];
     if (!side) { if (run) add(run, x, false); continue; }
     if (!run) { run = mk(side, s, p); add(run, x, true); continue; }
     if (side === run.side) {   // 同方向：前面的反方向格子沒到門檻 = 零星插單，併進這段
@@ -73,7 +94,9 @@ function dtCalc(slots, now, opt = dtOpt){
     const recent = run.cs.slice(-Math.round(W / DT_SEC)).reduce((a, c) => a + c[1], 0);   // 這段最近 6 格（30 秒）算進連次的量
     if (pend.reduce((a, y) => a + y[3], 0) >= B * recent) {   // 反方向量夠大：真的翻轉
       run.ov -= pend.reduce((a, y) => a + y[1], 0); run.iv -= pend.reduce((a, y) => a + y[2], 0);   // 這幾格算給新的一段
-      if (run.lit) ev.push({t: pend[0][0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: pend[0][4], from: run.start});
+      const pv = pend.reduce((a, y) => a + y[3], 0);
+      run.flipVol = pv; run.flipStr = run.n ? pv / (run.vol / run.n) : null;   // 竭盡強度：翻號那幾格量 ÷ 這段每格平均量
+      if (run.lit) ev.push({t: pend[0][0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: pend[0][4], from: run.start, fv: pv, str: run.flipStr});
       run.p = run.pc; close(run);
       run = mk(side, pend[0][0], pend[0][4]);
       for (const y of pend) add(run, y, true);
@@ -101,11 +124,14 @@ function dtCfgHTML(){
   return `<label title="當沖神器：每 5 秒比外盤量、內盤量，同方向連續就累計連次、連量">
       <input type="checkbox" id="dtOn" ${dtOpt.on ? "checked" : ""}> 當沖神器</label>
     <label title="每格下面的紀錄只列連次到這個數字以上的段（只影響顯示，匯出 CSV 是全部）">紀錄列連次≥<input type="number" id="dtMinN" min="1" max="99" value="${dtOpt.minN}"></label>
-    <label title="反方向的量要累積到「這段最近 6 格（30 秒）算進連次的量」的幾 % 才算翻轉；沒到就當零星插單，連次不歸零">打斷≥<input type="number" id="dtBrk" min="5" max="500" step="5" value="${dtOpt.brk}">%</label>
+    <label title="小哥原版：每 5 秒只要反方向贏一格，連次就翻號（紅 +N 變綠 −1）。不勾 = 用右邊的打斷門檻，零星插單不打斷"><input type="checkbox" id="dtOrig" ${dtOpt.orig ? "checked" : ""}> 原版</label>
+    <label class="dt-brk" title="反方向的量要累積到「這段最近 6 格（30 秒）算進連次的量」的幾 % 才算翻轉；沒到就當零星插單，連次不歸零">打斷≥<input type="number" id="dtBrk" min="5" max="500" step="5" value="${dtOpt.brk}">%</label>
     <button class="btn ghost" id="dtCsv" title="把這組每一段連續（方向、時間、連次、連量、均量比、價格、下一段）存成 CSV，用 Excel 統計">📥 匯出連次紀錄</button>
     <label title="輔助提醒（預設關）：連次、均量比到門檻就框起來；框起來的段被反方向打斷就叫一聲「竭盡」"><input type="checkbox" id="dtLamp" ${dtOpt.lamp ? "checked" : ""}> 點燈提醒</label>
     <span class="dt-lampcfg"><label title="連續幾格同方向才點燈">連次≥<input type="number" id="dtN" min="2" max="99" value="${dtOpt.n}"></label>
     <label title="這段每 5 秒平均量是今天平均的幾倍才算爆量">爆量≥<input type="number" id="dtM" min="1" max="50" step="0.5" value="${dtOpt.m}">倍</label>
+    <label title="大單警示：連外期間出現單筆內盤成交（連內期間看外盤）≥ 這個張數，而且 ≥ 這段每格平均量 × 右邊倍數，就算那格主動方還是贏也提醒">大單≥<input type="number" id="dtBigQ" min="1" max="99999" value="${dtOpt.bigQ}">張且≥<input type="number" id="dtBigX" min="0" max="50" step="0.5" value="${dtOpt.bigX}">倍</label>
+    <label title="漲不動／跌不動：連次到點燈門檻以上、主動方還在贏，但連續幾格沒創新高（連內 = 新低）就提醒">漲不動≥<input type="number" id="dtStall" min="2" max="99" value="${dtOpt.stall}">格</label>
     <button class="btn ghost" id="dtSnd" title="點燈、竭盡時發出聲音">${dtOpt.sound ? "🔔" : "🔕"}</button></span>
     <span class="dt-log" id="dtLog" title="最近的提醒（滑鼠移上去看更多）"></span>`;
 }
@@ -116,12 +142,17 @@ function dtCfgBind(){
   $("dtN").onchange = e => { dtOpt.n = Math.max(2, +e.target.value || DT_DEF.n); re(); };
   $("dtM").onchange = e => { dtOpt.m = Math.max(1, +e.target.value || DT_DEF.m); re(); };
   $("dtBrk").onchange = e => { dtOpt.brk = Math.max(1, +e.target.value || DT_DEF.brk); re(); };
+  $("dtOrig").onchange = e => { dtOpt.orig = e.target.checked; document.body.classList.toggle("dt-orig", dtOpt.orig); re(); };
+  $("dtBigQ").onchange = e => { dtOpt.bigQ = Math.max(1, +e.target.value || DT_DEF.bigQ); re(); };
+  $("dtBigX").onchange = e => { dtOpt.bigX = Math.max(0, +e.target.value || 0); re(); };
+  $("dtStall").onchange = e => { dtOpt.stall = Math.max(2, +e.target.value || DT_DEF.stall); re(); };
   $("dtMinN").onchange = e => { dtOpt.minN = Math.max(1, +e.target.value || 1); re(); };
   $("dtLamp").onchange = e => { dtOpt.lamp = e.target.checked; document.body.classList.toggle("dt-lamp", dtOpt.lamp); re(); };
   $("dtCsv").onclick = dtCsv;
   $("dtSnd").onclick = e => { dtOpt.sound = !dtOpt.sound; e.target.textContent = dtOpt.sound ? "🔔" : "🔕"; dtSave(); if (dtOpt.sound) dtBeep("lit"); };
   document.body.classList.toggle("dt-off", !dtOpt.on);
   document.body.classList.toggle("dt-lamp", dtOpt.lamp);
+  document.body.classList.toggle("dt-orig", dtOpt.orig);
   dtLogShow();
 }
 function dtLogShow(){
@@ -136,10 +167,10 @@ let dtAC = null;
 function dtBeep(kind){
   try {
     dtAC = dtAC || new (window.AudioContext || window.webkitAudioContext)();
-    const n = kind === "exh" ? 2 : 1;
+    const n = kind === "exh" ? 2 : kind === "big" ? 3 : 1;
     for (let k = 0; k < n; k++) {
       const o = dtAC.createOscillator(), g = dtAC.createGain(), t = dtAC.currentTime + k * 0.22;
-      o.frequency.value = kind === "exh" ? 520 : 880;
+      o.frequency.value = kind === "exh" ? 520 : kind === "big" ? 700 : kind === "stall" ? 400 : 880;
       g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
       o.connect(g).connect(dtAC.destination); o.start(t); o.stop(t + 0.2);
     }
@@ -150,8 +181,11 @@ const dtV = v => v == null ? "–" : v >= 10000 ? (v / 10000).toFixed(1) + "萬"
 const dtEvTxt = (e, nm) => {
   const side = e.side === "o" ? "連外" : "連內";
   if (e.kind === "lit") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "紅燈亮" : "綠燈亮"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，均量比 ${e.ratio.toFixed(1)} 倍 @${qNum(e.p)}`;
-  return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}：${side} ${e.n} 次 ${dtV(e.vol)} 張結束 @${qNum(e.p)}`;
+  if (e.kind === "big") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "連外中有內盤大單" : "連內中有外盤大單"} ${dtV(e.q)} 張（這段每格平均 ${dtV(e.per)} 張）：${side} ${e.n} 次 @${qNum(e.p)}`;
+  if (e.kind === "stall") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "漲不動" : "跌不動"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，${e.k} 格沒${e.side === "o" ? "過高" : "破低"} ${qNum(e.ext)} @${qNum(e.p)}`;
+  return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}：${side} ${e.n} 次 ${dtV(e.vol)} 張結束，翻號 ${dtV(e.fv)} 張${e.str != null ? `（強度 ${e.str.toFixed(1)} 倍${e.str >= 2 ? "，強" : "，弱"}）` : ""} @${qNum(e.p)}`;
 };
+const dtEvCls = e => e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" ? "dt-warn" : (e.side === "o" ? "up" : "down");
 
 // 畫一格的當沖神器條：p = 這格資料（slots 或 ticksAll）、now = 算到哪一秒
 function dtDraw(i, p, now){
@@ -169,7 +203,8 @@ function dtDraw(i, p, now){
     const lit = dtOpt.lamp && cur && run.lit, spike = dtOpt.lamp && cur && !run.lit && run.spike;
     return `<span class="dt-box ${cls} ${cur ? "cur" : "old"} ${lit ? "lit" : ""}" title="${side === "o" ? "外盤" : "內盤"}${cur ? "正在連續" : "上一段"}：${x ? x.n : 0} 次、${x ? Math.round(x.vol).toLocaleString() : 0} 張${x ? "，插單 " + x.ins + " 張" : ""}${x && x.ratio ? "，均量比 " + x.ratio.toFixed(1) + " 倍" : ""}">
       <span class="dt-k">${side === "o" ? "連外" : "連內"}${cur ? "" : "<br>上段"}</span>
-      <span class="dt-frac"><b class="dt-num">${x ? x.n : 0}</b><b class="dt-den dt-vol ${spike ? "spike" : ""}">${x ? dtV(x.vol) : 0}</b></span>
+      <span class="dt-frac"><b class="dt-num">${x && x.n ? (side === "o" ? "+" : "−") + x.n : 0}</b><b class="dt-den dt-vol ${spike ? "spike" : ""}">${x ? dtV(x.vol) : 0}</b></span>
+      ${cur && x && (x.big || x.stalled) ? `<span class="dt-warn" title="大單：這段出現 ${x.big} 次反方向大單（最大 ${dtV(x.bigMax)} 張）；${x.stalled ? `已經 ${x.stallN} 格沒${side === "o" ? "過高" : "破低"}` : ""}">${x.big ? "大" + x.big : ""}${x.stalled ? (side === "o" ? "滯漲" : "止跌") : ""}</span>` : ""}
       ${cur && (x.ins || x.pend) ? `<span class="dt-ins" title="插單：這段裡反方向的零星成交，量沒大到算翻轉（+ 後面是正在累積、還沒到門檻的反向量）">插${dtV(x.ins)}${x.pend ? "+" + dtV(x.pend) : ""}</span>` : ""}</span>`;
   };
   const turn = p.shares && st.total ? (st.total * 1000 / p.shares * 100).toFixed(2) + "%" : "–";
@@ -179,9 +214,9 @@ function dtDraw(i, p, now){
   const rows = [...(run ? [{...run, live: true}] : []), ...rl.runs.slice().reverse()].filter(x => x.live || x.n >= dtOpt.minN).slice(0, 40);
   const runTbl = `<table class="dt-runs"><tr><th>時間</th><th></th><th>次/量</th><th title="這段裡主動方的量占幾成（含插單）">占比</th><th title="最近 1 分鐘量 ÷ 這段平均每分鐘量（2 分鐘以上的段才算）">量縮</th><th title="同方向第幾波：比上一波破低／過高就 +1">波</th><th>價格</th></tr>` + rows.map(x => {
     const d = x.p - x.p0, sc = x.side === "o" ? "up" : "down";
-    return `<tr class="${x.live ? "live" : ""}" title="${qHM(x.start, true)}~${qHM(x.t ?? x.start, true)} 插單 ${x.ins} 張（${x.insN} 格）、均量比 ${x2(x.ratio)}、量比上波 ${x2(x.vsPrev)}">
+    return `<tr class="${x.live ? "live" : ""}" title="${qHM(x.start, true)}~${qHM(x.t ?? x.start, true)} 插單 ${x.ins} 張（${x.insN} 格）、均量比 ${x2(x.ratio)}、量比上波 ${x2(x.vsPrev)}、反向大單 ${x.big} 次（最大 ${x.bigMax} 張）${x.stalled ? "、有滯漲／止跌" : ""}${x.flipStr != null ? `、翻號量 ${x.flipVol} 張（強度 ${x.flipStr.toFixed(1)} 倍）` : ""}">
       <td>${qHM(x.start, true)}${x.live ? "→" : ""}</td><td class="${sc}">${x.side === "o" ? "外" : "內"}</td>
-      <td class="${sc}"><b>${x.n}</b>/${dtV(x.vol)}</td><td>${pct(x.share)}</td><td class="${x.shrink != null && x.shrink < 0.5 ? "yel" : ""}">${x2(x.shrink)}</td>
+      <td class="${sc}"><b>${x.n}</b>/${dtV(x.vol)}${x.big || x.stalled ? `<span class="dt-warn">${x.big ? "大" : ""}${x.stalled ? "滯" : ""}</span>` : ""}</td><td>${pct(x.share)}</td><td class="${x.shrink != null && x.shrink < 0.5 ? "yel" : ""}">${x2(x.shrink)}</td>
       <td>${x.wave}${x.vsPrev != null ? `<span class="k">(${x.vsPrev.toFixed(1)})</span>` : ""}</td>
       <td>${qNum(x.p0)}→${qNum(x.p)} <span class="${d > 0 ? "up" : d < 0 ? "down" : "k"}">${d > 0 ? "+" : ""}${+d.toFixed(2)}</span></td></tr>`;
   }).join("") + `</table>`;
@@ -193,7 +228,7 @@ function dtDraw(i, p, now){
       <span title="量縮比 = 這段最近 1 分鐘的量 ÷ 這段平均每分鐘量；連次還在加、量縮比低於 0.5 = 越連越沒量（段要 2 分鐘以上才算）">量縮 <b class="${run && run.shrink != null && run.shrink < 0.5 ? "yel" : ""}">${x2(run && run.shrink)}</b></span>
       <span title="同方向第幾波（比上一波破低／過高才 +1），括號 = 這波連量 ÷ 上一波連量">第<b>${run ? run.wave : "–"}</b>波${run && run.vsPrev != null ? ` <b>${run.vsPrev.toFixed(2)}</b>倍` : ""}</span>
       <span title="週轉率 = 今天成交股數 ÷ 發行股數">週轉 <b>${turn}</b></span></div>
-    ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : (e.side === "o" ? "up" : "down")}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
+    ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${dtEvCls(e)}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
       : `<div class="k">還沒有點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）</div>`}</div>` : ""}
     <div class="dt-runwrap">${runTbl}</div>`;
   // 新事件：叫一聲、這格閃一下、最上面那列記一筆；第一次畫（或重播拉時間軸跳過去）的舊事件不叫
@@ -206,8 +241,8 @@ function dtDraw(i, p, now){
     if (seen.has(k)) continue;
     seen.add(k);
     if (first || now - e.t > 20) continue;
-    dtLog.unshift({txt: dtEvTxt(e, nm), cls: e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : (e.side === "o" ? "up" : "down")});
-    ring = ring === "exh" ? ring : e.kind;
+    dtLog.unshift({txt: dtEvTxt(e, nm), cls: dtEvCls(e)});
+    ring = ring === "exh" ? ring : ring === "big" && e.kind !== "exh" ? ring : e.kind;
   }
   if (ring) {
     dtLog = dtLog.slice(0, 50); dtLogShow();
@@ -220,7 +255,8 @@ function dtDraw(i, p, now){
 // 匯出這組每一段連續的紀錄（Excel 可以直接開），之後統計「連次、連量、均量比到多少時容易反轉」
 function dtCsv(){
   const H = ["代號", "名稱", "方向", "開始", "最後一格", "連次", "連量(張)", "外盤量", "內盤量", "均量比", "最大均量比", "當時5秒均量",
-             "開始價", "結束價", "漲跌", "最低", "最高", "插單量", "插單格數", "占比", "量縮比", "第幾波", "量比上波", "下一段方向", "下一段連次", "下一段連量", "下一段結束價", "進行中"];
+             "開始價", "結束價", "漲跌", "最低", "最高", "插單量", "插單格數", "占比", "量縮比", "第幾波", "量比上波", "下一段方向", "下一段連次", "下一段連量", "下一段結束價", "進行中",
+             "反向大單次數", "反向大單最大(張)", "滯漲止跌", "翻號量(張)", "竭盡強度"];
   const out = [H];
   const show = [...Array(Q_N).keys()].map(i => ($("qbIn" + i) || {}).value).filter(c => c && dtRuns[c]);   // 只匯出畫面上這組
   for (const code of show) {
@@ -229,7 +265,8 @@ function dtCsv(){
     all.forEach((x, k) => {
       const nx = all[k + 1], f = v => v == null ? "" : +v.toFixed(3);
       out.push([code, name, x.side === "o" ? "外" : "內", qHM(x.start, true), qHM(x.t, true), x.n, x.vol, x.ov, x.iv, f(x.ratio), f(x.maxRatio), f(x.avg5),
-                x.p0, x.p, f(x.p - x.p0), x.lo, x.hi, x.ins, x.insN, f(x.share), f(x.shrink), x.wave, f(x.vsPrev), nx ? (nx.side === "o" ? "外" : "內") : "", nx ? nx.n : "", nx ? nx.vol : "", nx ? nx.p : "", x === cur ? "是" : ""]);
+                x.p0, x.p, f(x.p - x.p0), x.lo, x.hi, x.ins, x.insN, f(x.share), f(x.shrink), x.wave, f(x.vsPrev), nx ? (nx.side === "o" ? "外" : "內") : "", nx ? nx.n : "", nx ? nx.vol : "", nx ? nx.p : "", x === cur ? "是" : "",
+                x.big, x.bigMax, x.stalled ? "是" : "", x.flipVol ?? "", f(x.flipStr)]);
     });
   }
   if (out.length < 2) return alert("還沒有資料");
