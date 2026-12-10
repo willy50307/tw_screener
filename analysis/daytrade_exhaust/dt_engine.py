@@ -2,11 +2,11 @@
 另外多記：每一段「被確認翻轉」的那一刻（flip_t = 觸發翻轉那格的結束秒），回測只能用那一刻以前知道的東西。
 讀錄影：data/recordings/*.jsonl，同一天同一檔多個檔案合併、去重。
 """
-import json, os, glob, collections
+import json, os, glob, collections, math
 
 DT_SEC = 5
 DT_WAVE_N = 5
-DEF = dict(brk=50, win=30, m=3, n=10)
+DEF = dict(brk=50, win=30, m=3, n=10, bigQ=50, bigX=1, stall=6)   # brk=0 = 小哥原版（一格反向就翻號）
 BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REC_DIR = os.path.join(BASE, "data", "recordings")
 
@@ -60,19 +60,20 @@ def slots5(ticks, n=DT_SEC):
         p, q, b, a = t[1], t[2], t[3], t[4]
         o = by.get(s)
         if o is None:
-            o = by[s] = [s, 0, 0, 0, p]
+            o = by[s] = [s, 0, 0, 0, p, 0, 0, p, p]   # 12/04 版：多記外盤最大單筆、內盤最大單筆、最高、最低
         if a > 0 and p >= a:
-            o[1] += q
+            o[1] += q; o[5] = max(o[5], q)
         elif b > 0 and p <= b:
-            o[2] += q
+            o[2] += q; o[6] = max(o[6], q)
         o[3] += q
-        o[4] = p
+        o[4] = p; o[7] = max(o[7], p); o[8] = min(o[8], p)
     return [by[k] for k in sorted(by)]
 
 
 class Run:
     __slots__ = ("side", "n", "vol", "ov", "iv", "ins", "insN", "start", "p0", "lo", "hi", "lit", "spike", "maxRatio", "cs",
-                 "prevSame", "t", "pc", "avg5", "ratio", "p", "share", "shrink", "ext", "wave", "vsPrev", "flip_t", "flip_p", "pend")
+                 "prevSame", "t", "pc", "avg5", "ratio", "p", "share", "shrink", "ext", "wave", "vsPrev", "flip_t", "flip_p", "pend",
+                 "ext2", "stallN", "stalled", "stallMax", "big", "bigMax", "flipVol", "flipStr")
 
     def __init__(self, side, s, p, prev):
         self.side, self.n, self.vol, self.ov, self.iv, self.ins, self.insN = side, 0, 0, 0, 0, 0, 0
@@ -84,6 +85,8 @@ class Run:
         self.wave = 1
         self.flip_t = self.flip_p = None
         self.pend = 0
+        self.ext2 = None; self.stallN = 0; self.stalled = False; self.stallMax = 0
+        self.big = 0; self.bigMax = 0; self.flipVol = self.flipStr = None
 
 
 def dt_calc(slots, opt=DEF):
@@ -99,6 +102,18 @@ def dt_calc(slots, opt=DEF):
         r.ov += x[1]; r.iv += x[2]; r.p = x[4]; r.lo = min(r.lo, x[4]); r.hi = max(r.hi, x[4])
         if not counted:
             return
+        # 12/04 版大單：主動方這格還贏，但裡面有反方向單筆大單
+        opp = x[7] if r.side == "o" else x[6]
+        per = r.vol / r.n if r.n else 0
+        if opp and r.n >= math.ceil(opt.get("n", 10) / 2) and opp >= max(opt.get("bigQ", 50), opt.get("bigX", 1) * per):
+            r.big += 1; r.bigMax = max(r.bigMax, opp)
+        # 漲不動／跌不動：連續幾格沒創新高（連內 = 新低）
+        hw, lw = x[8], x[9]
+        if r.ext2 is None or (hw > r.ext2 if r.side == "o" else lw < r.ext2):
+            r.ext2 = hw if r.side == "o" else lw; r.stallN = 0; r.stalled = False
+        else:
+            r.stallN += 1
+        r.stallMax = max(r.stallMax, r.stallN)
         r.n += 1; r.vol += x[3]; r.t = x[0]; r.pc = x[4]; r.avg5 = x[5]; r.cs.append((x[0], x[3]))
         r.ratio = r.vol / r.n / x[5] if x[5] else None
         if r.ratio is not None:
@@ -106,6 +121,8 @@ def dt_calc(slots, opt=DEF):
         r.spike = r.ratio is not None and r.ratio >= opt.get("m", 3)
         if not r.lit and r.n >= opt.get("n", 10) and r.spike:   # 網頁的點燈（lamp 打勾時）：連次≥10 且 均量比≥3
             r.lit = True
+        if not r.stalled and r.lit and r.stallN >= opt.get("stall", 6):
+            r.stalled = True
 
     def close(r):
         fin(r)
@@ -113,13 +130,15 @@ def dt_calc(slots, opt=DEF):
         if r.n >= DT_WAVE_N:
             prev[r.side] = r
 
-    for s, o, i, v, p in slots:
+    for sl in slots:
+        s, o, i, v, p = sl[:5]
+        bo, bi, hw, lw = (sl[5], sl[6], sl[7], sl[8]) if len(sl) >= 9 else (0, 0, p, p)
         d9 = s - s % 86400 + 9 * 3600
         el = (min(s, d9 + 16500) - d9) // DT_SEC
         avg5 = cum / el if el >= 12 and cum > 0 else None
         cum += v
         side = "o" if o > i else "i" if i > o else None
-        x = (s, o, i, v, p, avg5)
+        x = (s, o, i, v, p, avg5, bo, bi, hw, lw)
         if not side:
             if run:
                 add(run, x, False)
@@ -137,6 +156,8 @@ def dt_calc(slots, opt=DEF):
         recent = sum(c[1] for c in run.cs[-round(W / DT_SEC):])
         if sum(y[3] for y in pend) >= B * recent:
             run.ov -= sum(y[1] for y in pend); run.iv -= sum(y[2] for y in pend)
+            pv = sum(y[3] for y in pend)
+            run.flipVol = pv; run.flipStr = pv / (run.vol / run.n) if run.n and run.vol else None   # 竭盡強度
             run.p = run.pc
             run.flip_t, run.flip_p = s + DT_SEC, p   # 這一刻才知道上一段結束了
             close(run)

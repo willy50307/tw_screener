@@ -19,6 +19,9 @@ CLOSE = 13 * 3600 + 30 * 60 + 5
 TURN_PCT = 1.0          # 真轉折：翻轉後先反向 1%
 HORIZ = [1, 3, 5, 15]   # 分鐘
 TRAIN_END = "20261110"  # 以前的日子找規則，之後的日子驗證
+MODE = os.environ.get("DT_MODE", "brk50")   # brk50 = 量打斷 50%（預設）；orig = 小哥原版一格就翻號
+OPT = dict(brk=0 if MODE == "orig" else 50, win=30, m=3, n=10, bigQ=50, bigX=1, stall=6)
+SUF = "" if MODE == "brk50" else "_" + MODE
 
 
 def tick_size(p):
@@ -50,7 +53,7 @@ def main():
         ts = np.array([s[0] for s in sl]); px = np.array([s[4] for s in sl], float)
         hi_cum = np.maximum.accumulate(px); lo_cum = np.minimum.accumulate(px)
         vol_day = sum(s[3] for s in sl)
-        runs = dt_calc(sl)
+        runs = dt_calc(sl, OPT)
         # 對照組：同一檔同一天，任何一格隨便進場（做多）之後 h 分鐘的平均報酬（扣掉這個 = 比亂進場多賺多少）
         base = {}
         for h in HORIZ:
@@ -68,6 +71,8 @@ def main():
                        start=hm(r.start), end=hm(r.t), flip=hm(r.flip_t), tod=(r.flip_t % 86400 - 9 * 3600) / 60,
                        n=r.n, vol=r.vol, vol_pct_day=r.vol / vol_day * 100, ratio=r.ratio, maxRatio=r.maxRatio,
                        share=r.share, shrink=r.shrink, wave=r.wave, vsPrev=r.vsPrev, lit=int(r.lit),
+                       big=r.big, bigMax=r.bigMax, big_rel=r.bigMax / (r.vol / r.n) if r.n and r.vol else 0, stall_end=r.stallN, stall_max=r.stallMax, stalled=int(r.stalled),
+                       flipVol=r.flipVol, flipStr=r.flipStr,
                        ins_pct=r.ins / (r.vol + r.ins) * 100 if r.vol + r.ins else 0,
                        dur_min=(r.t - r.start + 5) / 60, p0=r.p0, pend=r.p, hi=r.hi, lo=r.lo, entry=e,
                        move_pct=(r.p - r.p0) / r.p0 * 100 * (1 if r.side == "o" else -1),   # 這段往主動方向推了幾 %
@@ -113,9 +118,9 @@ def main():
             rec["label"] = lab or "盤整"
             rows.append(rec)
     df = pd.DataFrame(rows)
-    pickle.dump(series, open(os.path.join(HERE, "cache", "series.pkl"), "wb"))
+    pickle.dump(series, open(os.path.join(HERE, "cache", f"series{SUF}.pkl"), "wb"))
     pd.DataFrame(cover).to_csv(os.path.join(OUT, "coverage.csv"), index=False, encoding="utf-8-sig")
-    df.to_csv(os.path.join(OUT, "events_all.csv"), index=False, encoding="utf-8-sig")
+    df.to_csv(os.path.join(OUT, f"events_all{SUF}.csv"), index=False, encoding="utf-8-sig")
     print(len(df), "events", df.groupby(["side", "label"]).size())
     return df
 
