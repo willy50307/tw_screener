@@ -48,3 +48,4 @@ venv/
 Thumbs.db
 desktop.ini
 .claude/settings.local.json
+analysis/short_ai/cache/

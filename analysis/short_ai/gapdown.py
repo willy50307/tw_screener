@@ -1,0 +1,93 @@
+"""大盤/個股開低的放空：開盤直接空 vs 等反彈（VWAP、反彈幅度）再空 vs 追空，用 1 分K；出場：收盤/時間/停利/移動停利"""
+import numpy as np, pandas as pd
+from common import *
+from engine import *
+from report_lib import *
+from m1lib import day1
+d = load_daily()
+sig = d[d.date_n1.notna() & (d.date >= "2026-08-28")].copy()
+sig = sig[sig.gap_n1 <= -2]
+tx1 = pd.read_pickle(os.path.join(BASE, "cache", "c1_TSEA.pkl"))
+txc = tx1.groupby(tx1.index.normalize()).close.last(); tx905 = tx1[tx1.index.time == pd.Timestamp("09:04").time()].close
+tx905.index = tx905.index.normalize()
+txo = (tx905 / txc.shift(1) - 1) * 100; txo.index = txo.index.strftime("%Y-%m-%d")
+sig["tx905"] = sig.date_n1.map(txo)
+sig["mkt"] = np.where(sig.tx905 <= -0.8, "大盤開低", "大盤沒開低")   # 加權 09:05 在昨收 -0.8% 以下
+sig["prev_lu"] = sig.limup
+print(len(sig), sig.mkt.value_counts().to_dict())
+
+def g_vwap_touch(x, start=3, until=90, sl=1.2):
+    g = x["bars"]
+    for j in range(start, len(g)):
+        if mins(g.index[j]) > until: return None
+        v = g.vwap.iloc[j - 1]
+        if g.high.iloc[j] >= v and g.open.iloc[j] < v:
+            return (j, v, v * (1 + sl / 100))
+def g_rebound_fail(x, frac=0.4, until=90):
+    """開盤後先殺、反彈到 (開盤→最低) 跌幅的 frac 以上，之後 1 分K 收破前一根低 → 下一根空，停損反彈高點+1檔"""
+    g = x["bars"]; o = x["open"]; lo = g.low.iloc[0]; reb = False; rh = 0
+    for j in range(1, len(g) - 1):
+        if mins(g.index[j]) > until: return None
+        if not reb:
+            lo = min(lo, g.low.iloc[j])
+            if o - lo > 0 and (g.high.iloc[j] - lo) >= frac * (o - lo) and (o / lo - 1) * 100 >= 1:
+                reb = True; rh = g.high.iloc[j]
+            continue
+        rh = max(rh, g.high.iloc[j])
+        if g.close.iloc[j] < g.low.iloc[j - 1]:
+            return (j + 1, g.open.iloc[j + 1], rh + tick(rh))
+def g_vwap_fail(x, until=90):
+    """反彈碰 VWAP（或站上）後，1 分K 收回 VWAP 下且破前一根低 → 下一根空，停損反彈高點"""
+    g = x["bars"]; touched = False; rh = 0
+    for j in range(3, len(g) - 1):
+        if mins(g.index[j]) > until: return None
+        if g.high.iloc[j] >= g.vwap.iloc[j]: touched = True
+        if touched:
+            rh = max(rh, g.high.iloc[j])
+            if g.close.iloc[j] < g.vwap.iloc[j] and g.close.iloc[j] < g.low.iloc[j - 1]:
+                return (j + 1, g.open.iloc[j + 1], rh + tick(rh))
+def g_chase5(x, until=60):
+    """追空：跌破開盤前 5 分鐘低點，停損前 5 分鐘高點"""
+    g = x["bars"]; lo = g.low.iloc[:5].min(); h = g.high.iloc[:5].max()
+    for j in range(5, len(g)):
+        if mins(g.index[j]) > until: return None
+        h = max(h, g.high.iloc[j]) if g.low.iloc[j] >= lo else h
+        if g.low.iloc[j] < lo: return (j, min(g.open.iloc[j], lo - tick(lo)), h + tick(h))
+def g_volspike(x, until=120, k=4):
+    """追空：1 分K 量 ≥ 前 20 根平均 k 倍、收黑且收在低檔（下殺大單）→ 下一根空，停損該根高點"""
+    g = x["bars"]; V = g.volume.values
+    for j in range(21, len(g) - 1):
+        if mins(g.index[j]) > until: return None
+        av = V[j - 20:j].mean()
+        rng = g.high.iloc[j] - g.low.iloc[j]
+        if av > 0 and V[j] >= k * av and g.close.iloc[j] < g.open.iloc[j] and rng > 0 and (g.close.iloc[j] - g.low.iloc[j]) <= 0.25 * rng \
+                and g.close.iloc[j] < g.vwap.iloc[j]:
+            return (j + 1, g.open.iloc[j + 1], g.high.iloc[j] + tick(g.high.iloc[j]))
+ENT = {"開盤直接空(停損5%)": lambda x: e_open(x, 5), "反彈碰VWAP掛空(停損1.2%)": g_vwap_touch, "反彈40%後轉弱空": g_rebound_fail,
+       "反彈碰VWAP後跌回空": g_vwap_fail, "追空:破前5分低": g_chase5, "追空:爆量下殺K": g_volspike}
+EXIT = {"收盤": {}, "10:30出": {"tex": 90}, "11:00出": {"tex": 120}, "停利3%": {"tp": 3}, "移動停利1.5%": {"trail": 1.5}, "獲利2%保本": {"be": 2}}
+rows = []
+for r in sig.itertuples():
+    x = day1(r.code, r.date_n1)
+    if x is None: continue
+    g = x["bars"]
+    for en, ef in ENT.items():
+        ent = ef(x)
+        if ent is None: continue
+        for xn, kw in EXIT.items():
+            o = sim(x, ent, **kw)
+            rows.append(dict(code=r.code, date_t=r.date_n1, mkt=r.mkt, lu=r.prev_lu, gap=r.gap_n1, ent=en, ex=xn, r=o[0], why=o[1],
+                             et=g.index[o[3]].strftime("%H:%M"), epx=o[4], stop=o[5], xpx=o[6], rday=0.0))
+R = pd.DataFrame(rows)
+R.to_pickle("cache/trades_gapdown.pkl")
+for mk in ["大盤開低", "大盤沒開低", "全部"]:
+    print(f"===== {mk}")
+    for en in ENT:
+        for xn in EXIT:
+            x = R[(R.ent == en) & (R.ex == xn) & ((R.mkt == mk) if mk != "全部" else True)]
+            if len(x) >= 10: print(line(f"{en}/{xn}", full_stats(x)))
+print("===== 前日漲停且開低≤-2%")
+for en in ENT:
+    for xn in EXIT:
+        x = R[(R.ent == en) & (R.ex == xn) & R.lu]
+        if len(x) >= 10: print(line(f"{en}/{xn}", full_stats(x)))
