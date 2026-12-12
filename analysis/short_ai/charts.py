@@ -62,7 +62,7 @@ def plot_day(code, date, marks=(), title=None, tf=1, fname=None, pc=None, lim=No
         if i is None:
             cand = [k for k in idx if k >= t]; i = idx[cand[0]] if cand else len(g) - 1
         if kind == "stop":
-            ax.hlines(p, i, len(g) - 1, color="#d4a000", linestyle="--", linewidth=1.2); ax.text(i, p, f" {txt}", fontsize=8.5, va="top", color="#8a6a00")
+            ax.hlines(p, i, len(g) - 1, color="#d4a000", linestyle="--", linewidth=1.2); ax.text(len(g) - 1, p, f"{txt} ", fontsize=8.5, va="bottom", ha="right", color="#8a6a00")
             continue
         m = "v" if kind == "short" else "^"; c = "#1f1f1f" if kind == "short" else S1
         ax.scatter([i], [p], marker=m, s=90, color=c, zorder=5, edgecolor="white", linewidth=1.5)
