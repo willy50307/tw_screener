@@ -1,11 +1,12 @@
-// ---------- 即時報價（大分頁）：自選股、五格看盤、錄影重播（小分頁）----------
-// 資料來自群益 API（capital.py）：五格看盤每格有五檔、即時明細、盤中走勢圖；錄影 = 把逐筆和五檔變化存檔，盤後在「錄影重播」播放。
-// 版面（2026-11-03）：五格直式並排，每格由上而下 = 小走勢圖 → 統計 → 五檔 → 長長的即時明細；組別切換、播放控制都放在最上面那列。
-const Q_SUBS = [["watch", "⭐ 自選股", "存關注的股票，看即時報價"], ["board", "🔲 五格看盤", "五檔並排看五檔、即時明細、走勢圖，可以錄影"],
-                ["replay", "⏯ 錄影重播", "盤後重播錄下來的五格看盤"]];
+// ---------- 即時報價（大分頁）：自選股、四格看盤、錄影重播（小分頁）----------
+// 資料來自群益 API（capital.py）：四格看盤每格有五檔、即時明細、盤中走勢圖；錄影 = 把逐筆和五檔變化存檔，盤後在「錄影重播」播放。
+// 版面（2026-12-14）：仿群益「商品盤勢」四格（2×2），每格左邊走勢圖＋量（最高／最低標記），右邊上半統計表＋內外盤比例、中段五檔、下面逐筆明細；
+// 組別切換、播放控制都放在最上面那列。（2026-11-03 ~ 12-13 是五格直式版）
+const Q_SUBS = [["watch", "⭐ 自選股", "存關注的股票，看即時報價"], ["board", "🔲 四格看盤", "四檔看五檔、即時明細、走勢圖，可以錄影"],
+                ["replay", "⏯ 錄影重播", "盤後重播錄下來的四格看盤"]];
 let qSub = (() => { const u = new URLSearchParams(location.search).get("sub"); if (u) return u;
   try { return localStorage.getItem("qSub") || "watch"; } catch(e) { return "watch"; } })();
-const Q_N = 5, Q_SLOTS = Q_N * 2;   // 每組 5 格，A、B 兩組共 10 格
+const Q_N = 4, Q_SLOTS = Q_N * 2;   // 每組 4 格，A、B 兩組共 8 格（群益逐筆＋五檔最多 10 檔，8 檔全部固定訂得下）
 const Q_TK = 300;                   // 即時明細最多顯示幾筆（可以往上捲看更早的）
 let qTimer = null, qCharts = Array(Q_N).fill(null);
 let qRep = null;   // 重播：{name, meta, events, t0, t1, t, playing, speed}
@@ -31,7 +32,7 @@ function qShow(){
   $("qGridMenu").innerHTML = Q_SUBS.map(([k, n, d]) => `<div class="q-tile ${k === qSub ? "on" : ""}" data-k="${k}"><b>${n}</b><span>${d}</span></div>`).join("");
   $("qGridMenu").querySelectorAll(".q-tile").forEach(t => t.onclick = () => qGo(t.dataset.k));
   $("qRecBtn").style.display = qSub === "board" ? "" : "none";
-  // 當沖神器設定、全螢幕按鈕：五格看盤和錄影重播才有
+  // 當沖神器設定、全螢幕按鈕：四格看盤和錄影重播才有
   $("qDtCfg").style.display = $("qFullBtn").style.display = qSub === "watch" ? "none" : "";
   if (qSub === "watch" && $("pageQuote").classList.contains("q-full")) qFullToggle(false);
   for (const k in dtSeen) delete dtSeen[k];
@@ -58,7 +59,7 @@ async function qWatch(){
     body.innerHTML = `<div class="qw-bar"><input id="qwAdd" placeholder="輸入代號加入自選（Enter），可一次貼多檔用空白隔開" autocomplete="off">
       <span class="k" id="qwSrc"></span></div>
       <table class="qw" id="qwTable"><thead><tr><th>代號</th><th>名稱</th><th>成交</th><th>漲跌</th><th>漲跌%</th><th>開</th><th>高</th><th>低</th><th>量(張)</th><th>時間</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="k" style="margin-top:6px">點名稱放進五格看盤（A、B 兩組共 10 格，放到第一個空格，都滿了就換掉 A 組第 1 格）；按 ✕ 移除。</div>`;
+      <div class="k" style="margin-top:6px">點名稱放進四格看盤（A、B 兩組共 8 格，放到第一個空格，都滿了就換掉 A 組第 1 格）；按 ✕ 移除。</div>`;
     $("qwAdd").onkeydown = async e => {
       if (e.key !== "Enter") return;
       const add = e.target.value.split(/[\s,，]+/).filter(Boolean);
@@ -93,10 +94,20 @@ async function qWatch(){
   if (qVisible() && qSub === "watch") qTimer = setTimeout(qWatch, 3000);
 }
 
-// ===== 五格看盤（A、B 兩組，共 10 檔；兩組都會訂閱、錄影時一起錄）=====
-// 舊版是每組 4 格共 8 格（A 0~3、B 4~7），換成每組 5 格：A 組第 5 格、B 組第 5 格補空白
-const qSlots5 = a => (a || []).length === 8 ? [...a.slice(0, 4), "", ...a.slice(4, 8), ""] : a || [];
-const qBoardCodes = () => [...qSlots5(S && S.settings.rt_board), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
+// ===== 四格看盤（A、B 兩組，共 8 檔；兩組都會訂閱、錄影時一起錄）=====
+// 五格版存的是每組 5 格共 10 格（A 0~4、B 5~9）：每組留前 4 檔，擠不下的第 5 檔放到別的空格（都滿了才丟掉）
+function qSlots4(a){
+  a = a || [];
+  if (a.length !== 10) return a;
+  const out = [], over = [];
+  for (const g of [a.slice(0, 5), a.slice(5, 10)]) {
+    const cs = g.filter(Boolean);
+    out.push(...[...cs.slice(0, 4), "", "", "", ""].slice(0, 4)); over.push(...cs.slice(4));
+  }
+  for (const c of over) { const k = out.indexOf(""); if (k >= 0) out[k] = c; }
+  return out;
+}
+const qBoardCodes = () => [...qSlots4(S && S.settings.rt_board), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
 let qGrp = (() => { try { return +localStorage.getItem("qGrp") || 0; } catch(e) { return 0; } })();
 
 // A／B 組切換按鈕：每組顯示裡面的股票代號
@@ -111,7 +122,7 @@ function qBoardInit(){
   const codes = qBoardCodes(), mine = codes.slice(qGrp * Q_N, qGrp * Q_N + Q_N);
   qCharts.forEach(c => c && c.chart.remove()); qCharts = Array(Q_N).fill(null);
   $("qHeadCtl").innerHTML = qGrpHTML(codes, qGrp, "qbGrp");   // 組別切換放在最上面那列，省下高度給明細
-  $("qBody").innerHTML = `<div class="qb-msg k" id="qbMsg"></div><div class="qb qb5" id="qb">` +
+  $("qBody").innerHTML = `<div class="qb-msg k" id="qbMsg"></div><div class="qb qb4" id="qb">` +
     mine.map((c, i) => qPaneHTML(i, c)).join("") + `</div>`;
   $("qbGrp").querySelectorAll("[data-g]").forEach(b => b.onclick = () => {
     qGrp = +b.dataset.g; try { localStorage.setItem("qGrp", qGrp); } catch(e) {} qBoardInit();
@@ -158,7 +169,7 @@ async function qBoardTick(){
   try { j = await api("/api/rt/board?grp=" + qGrp + "&codes=" + qBoardCodes().join(",")); } catch(e) { qTimer = setTimeout(qBoardTick, 3000); return; }
   qRecShow(j.rec);
   if (!j.ready) {
-    $("qbMsg").innerHTML = `群益 API 沒有連線（${j.msg}）。五格看盤需要群益的五檔和逐筆，請按上面的「群益 API」開關。`;
+    $("qbMsg").innerHTML = `群益 API 沒有連線（${j.msg}）。四格看盤需要群益的五檔和逐筆，請按上面的「群益 API」開關。`;
     qTimer = setTimeout(qBoardTick, 3000);
     return;
   }
@@ -194,6 +205,7 @@ function qPaneDraw(i, p){
     [cell("均價", st.vwap ? st.vwap.toFixed(2) : "–", c(st.vwap)), cell("開盤", qNum(st.open ?? q.o), c(st.open ?? q.o))],
     [cell("振幅", ref && st.high != null ? "+" + ((st.high - st.low) / ref * 100).toFixed(2) : "–"), cell("成交值", amt)],
     [cell("內盤量", qNum(st.inner), "down"), cell("外盤量", qNum(st.outer), "up")],
+    [cell("估計量", p.est ? qNum(Math.round(p.est)) : "--"), cell("本益比", p.pe ? (+p.pe).toFixed(2) : "--")],
   ].map(r => `<tr>${r.join("")}</tr>`).join("");
   const io = (st.inner || 0) + (st.outer || 0), ip = io ? st.inner / io * 100 : 50;
   $("qpIo" + i).innerHTML = io ? `<span class="down">內${ip.toFixed(2)}%</span><span class="io-bar"><span style="width:${ip}%"></span></span><span class="up">外${(100 - ip).toFixed(2)}%</span>` : "";
@@ -223,10 +235,11 @@ function qPaneDraw(i, p){
 }
 
 // 走勢圖模式：走勢（1 分鐘收盤連線）／1分K／5分K（今天的逐筆組成）／60分K、日K、週K、月K（歷史從 /api/fut/hist 拿，今天這根用即時 1 分K 接上）。
-// 所有格子共用（五格看盤、錄影重播、看盤），記在瀏覽器
+// 所有格子共用（四格看盤、錄影重播、看盤），記在瀏覽器
 let qKMode = (() => { try { return localStorage.getItem("qKMode") || "line"; } catch(e) { return "line"; } })();
-// 五格看盤／錄影重播另外記一份，預設 5分K（格子編號 0~4；看盤頁那格是 8，用上面的 qKMode）
-let qKMode5 = (() => { try { return localStorage.getItem("qKMode5") || "5"; } catch(e) { return "5"; } })();
+// 四格看盤／錄影重播另外記一份，預設走勢（跟群益商品盤勢一樣；格子編號 0~3；看盤頁那格是 8，用上面的 qKMode）
+// 2026-12-14 改四格：換一個 key（qKMode4），五格版記的 5分K 不沿用
+let qKMode5 = (() => { try { return localStorage.getItem("qKMode4") || "line"; } catch(e) { return "line"; } })();
 const qKM = i => i < Q_N ? qKMode5 : qKMode;
 const Q_KMODES = [["line", "走勢"], ["1", "1分K"], ["5", "5分K"], ["60", "60分K"], ["D", "日K"], ["W", "週K"], ["M", "月K"]];
 const Q_HIST = ["5", "60", "D", "W", "M"];   // 5分K 也接歷史：先看最近 5 個交易日
@@ -287,7 +300,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest(".qp-kbtn [data-km]");
   if (!b) return;
   const five = !!b.parentElement.dataset.five, sel = `.qp-kbtn[data-five="${five ? 1 : ""}"] [data-km]`;
-  if (five) { qKMode5 = b.dataset.km; try { localStorage.setItem("qKMode5", qKMode5); } catch(err) {} }
+  if (five) { qKMode5 = b.dataset.km; try { localStorage.setItem("qKMode4", qKMode5); } catch(err) {} }
   else { qKMode = b.dataset.km; try { localStorage.setItem("qKMode", qKMode); } catch(err) {} }
   document.querySelectorAll(sel).forEach(x => x.classList.toggle("on", x.dataset.km === b.dataset.km));
   qCharts.forEach((c, k) => { if (c) { c.chart.remove(); qCharts[k] = null; } });   // 下一次更新（1 秒內）用新模式重畫
@@ -318,7 +331,7 @@ function qBarsN(bars, n){
 function qChartDraw(i, code, ref, bars, histq){
   const el = $("qpChart" + i);
   let c = qCharts[i];
-  const qKMode = qKM(i);   // 這格用哪個模式（五格看盤跟看盤頁各記各的）
+  const qKMode = qKM(i);   // 這格用哪個模式（四格看盤跟看盤頁各記各的）
   if (c && (c.code !== code || c.mode !== qKMode)) { c.chart.remove(); c = qCharts[i] = null; }
   const kline = qKMode !== "line", hist = Q_HIST.includes(qKMode), daily = hist && qKMode !== "60" && qKMode !== "5";
   const raw = bars || [];   // 今天的 1 分K（全螢幕K線拿去接歷史）
@@ -360,7 +373,7 @@ function qChartDraw(i, code, ref, bars, histq){
       tip.style.display = "block";
     });
     let lastW = el.clientWidth;   // 格子原本藏起來（寬 0）時設的顯示範圍會跑掉：出現後再設一次
-    new ResizeObserver(() => { const w = el.clientWidth; chart.applyOptions({width: w, height: el.clientHeight}); if (lastW < 50 && w >= 50) c.fit(); lastW = w; }).observe(el);
+    new ResizeObserver(() => { const w = el.clientWidth; chart.applyOptions({width: w, height: el.clientHeight}); if ((lastW < 50 && w >= 50) || ((!hist || qKMode === "5") && w !== lastW)) c.fit(); lastW = w; }).observe(el);
   }
   c.raw = raw; c.histq = histq || "code=" + encodeURIComponent(code);
   c.note.textContent = !hist ? "" : h.loading && !(h.bars || []).length ? "載入歷史資料…" : h.error || h.note || "";
@@ -384,8 +397,16 @@ function qChartDraw(i, code, ref, bars, histq){
   }
   c.fit = (first) => {
     const bs = c.bars, from = qKMode === "5" ? qLastDaysFrom(bs, 5) : bs.length - 120;   // 5分K 先看最近 5 個交易日，其他歷史先看最近 120 根，可以往左拖
-    const go = () => { if (hist && from > 0) c.chart.timeScale().setVisibleLogicalRange({from, to: bs.length + 2});
-                       else if (!hist || first) c.chart.timeScale().fitContent(); };
+    const P = qKMode === "line" ? 1 : +qKMode || 0;   // 幾分鐘一根（走勢 = 1）
+    const go = () => {
+      const ts = c.chart.timeScale();
+      // 當天的走勢／1分K／5分K：每根固定寬度（K 棒 8 像素、走勢 3 像素），今天第一根貼最左邊往右排，滿了才往左推（2026-12-07）
+      // 5分K 前幾天的 K 棒在左邊，往右拖就看得到
+      // 四格看盤的走勢：整天 9:00~13:30（270 分鐘）一次放進格子，跟群益商品盤勢一樣；超過（期貨）才往左推
+      if (i < Q_N && qKMode === "line" && !hist) return ts.setVisibleLogicalRange({from: Math.max(0, bs.length - 271), to: Math.max(270, bs.length - 1)});
+      if (bs.length && (!hist || qKMode === "5")) return ts.setVisibleLogicalRange(fixedRange(ts, hist ? qLastDaysFrom(bs, 1) : 0, bs.length, P > 1 || kline ? 8 : 3));
+      if (hist && from > 0) ts.setVisibleLogicalRange({from, to: bs.length + 2});
+      else if (!hist || first) ts.fitContent(); };
     go(); requestAnimationFrame(go);   // 圖剛建好時設的範圍會被第一次排版蓋掉，下一格畫面再設一次
   };
   if (bars.length !== c.n) { c.fit(!c.n); c.n = bars.length; }
@@ -416,14 +437,14 @@ async function qReplayList(){
   const list = await api("/api/rt/recordings");
   const nm = r => r.codes.map(c => `${r.names[c] || ""}(${c})`).join("、");
   const when = n => `${n.slice(4, 6)}/${n.slice(6, 8)} ${n.slice(9, 11)}:${n.slice(11, 13)}:${n.slice(13, 15)}`;
-  // 選錄影、播放、倍速、時間軸、組別全部放在最上面那列（跟標題同一列），下面整個高度給五格
+  // 選錄影、播放、倍速、時間軸、組別全部放在最上面那列（跟標題同一列），下面整個高度給四格
   $("qHeadCtl").innerHTML = `<div class="qr-ctl"><select id="qrSel" title="選一段錄影">${list.map(r => `<option value="${r.name}">${when(r.name)}　${nm(r)}　${(r.size / 1024).toFixed(0)}KB</option>`).join("")}</select>
-    <button class="btn ghost" id="qrLoad">載入</button><span class="k">${list.length ? "" : "還沒有錄影：到「🔲 五格看盤」按 ● 錄影"}</span>
+    <button class="btn ghost" id="qrLoad">載入</button><span class="k">${list.length ? "" : "還沒有錄影：到「🔲 四格看盤」按 ● 錄影"}</span>
     <span class="qr-play" id="qrCtl" style="display:none">
       <button class="btn" id="qrPlay">▶ 播放</button>
       <select id="qrSpeed"><option value="1">1 倍速</option><option value="5">5 倍速</option><option value="20" selected>20 倍速</option><option value="60">60 倍速</option></select>
       <input type="range" id="qrSlider" min="0" max="1" value="0"><b id="qrTime"></b><span id="qrGrp"></span></span></div>`;
-  $("qBody").innerHTML = `<div class="qb qb5" id="qb"></div>`;
+  $("qBody").innerHTML = `<div class="qb qb4" id="qb"></div>`;
   if (!list.length) return;
   $("qrLoad").onclick = () => qRepLoad($("qrSel").value);
   qRepLoad(list[0].name);
@@ -432,8 +453,8 @@ async function qRepLoad(name){
   const ev = await api("/api/rt/recording/" + name);
   const meta = ev.find(e => e.k === "meta"), live = ev.filter(e => e.k === "t" || e.k === "b");
   const t0 = meta.t, t1 = live.reduce((m, e) => Math.max(m, e.t), t0 + 1);   // 不用 Math.max(...)：筆數太多會爆
-  // 舊錄影沒有 slots（只有 A 組）；每組 4 格的錄影換成每組 5 格的位置
-  const slots = [...qSlots5(meta.slots || meta.codes), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
+  // 舊錄影沒有 slots（只有 A 組）；五格版（每組 5 格）的錄影換成每組 4 格的位置
+  const slots = [...qSlots4(meta.slots || meta.codes), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
   qRep = {name, meta, ev, slots, t0, t1, t: t0, playing: false, speed: 20, grp: 0};
   for (const k in dtSeen) delete dtSeen[k];
   qRepPanes();
@@ -444,7 +465,7 @@ async function qRepLoad(name){
   $("qrSpeed").onchange = e => qRep.speed = +e.target.value;
   qRepRender();
 }
-// 重播時切換 A／B 組：重建五格，時間軸不動
+// 重播時切換 A／B 組：重建四格，時間軸不動
 function qRepPanes(){
   const {slots, grp} = qRep;
   qCharts.forEach(c => c && c.chart.remove()); qCharts = Array(Q_N).fill(null);

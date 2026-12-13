@@ -399,7 +399,7 @@ def subscribe_ticks(code):
 
 
 def pin(codes):
-    """五格看盤：固定訂這幾檔的逐筆＋五檔（最多 MAX_TICKS-1 檔，留一個給看盤／個股走勢圖）"""
+    """四格看盤：固定訂這幾檔的逐筆＋五檔（最多 MAX_TICKS-1 檔，留一個給看盤／個股走勢圖）"""
     _pinned[:] = [c for c in codes if c][:MAX_TICKS - 1]
     for c in _pinned:
         subscribe_ticks(c)

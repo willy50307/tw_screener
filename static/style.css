@@ -992,3 +992,44 @@ table.dt-runs .yel{color:#ffd600}
 .kf-brbtn{background:#1e222d;border:1px solid #2a2e39;color:#ccc;border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit;font-size:12px}
 .kf-brbtn:hover{color:#fff;background:#2a2e39}
 .kf-brbtn.on{background:#2962ff;border-color:#2962ff;color:#fff}
+
+/* 即時報價・五格看盤 精簡版面（2026-12-07）：連次量格子、中間統計、五檔都縮小，空間讓給走勢圖／K 棒 */
+#pageQuote .qb5 .qp{font-size:11px}
+#pageQuote .qb5 .qp-head{padding:1px 4px;gap:4px}
+#pageQuote .qb5 .qp-px b{font-size:12px;margin-right:4px}
+/* 上方連次量格子 */
+#pageQuote .qp-dt{padding:1px 3px;font-size:11px;line-height:14px}
+#pageQuote .qp-dt .dt-box{padding:0 2px;gap:3px;border-width:1px}
+#pageQuote .dt-num{font-size:14px}
+#pageQuote .dt-den{font-size:11px;border-top-width:1px;padding:0 2px}
+#pageQuote .dt-frac{min-width:34px}
+#pageQuote .dt-box .dt-k{font-size:10px;line-height:1.1}
+#pageQuote .dt-ins,#pageQuote .dt-warn{font-size:10px}
+/* 中間：均量比／占比列、連次紀錄表 */
+#pageQuote .qp-dt .dt-sub{font-size:11px;gap:5px}
+#pageQuote .qp-dt .dt-sub b{font-size:11px}
+#pageQuote .dt-ev{max-height:36px;font-size:10px}
+#pageQuote .dt-runwrap{max-height:64px}
+#pageQuote table.dt-runs{font-size:10px}
+#pageQuote table.dt-runs td{line-height:12px;padding:0 2px}
+/* 中間：統計表、內外盤 */
+#pageQuote .qb5 .qp-st td{line-height:12px;padding:0 2px;font-size:10px}
+#pageQuote .qb5 .qp-io{padding:0 3px;font-size:10px;gap:3px}
+#pageQuote .qb5 .io-bar{height:5px}
+/* 五檔 */
+#pageQuote .qb5 .qp-b5 th{font-size:10px;padding:0 2px;line-height:12px}
+#pageQuote .qb5 .qp-b5 td{line-height:12px;padding:0 2px;font-size:10px}
+#pageQuote .qb5 .qp-b5 td.bb span,#pageQuote .qb5 .qp-b5 td.ab span{height:8px}
+/* 即時明細 */
+#pageQuote .qb5 .qp-ticks{min-height:80px}
+#pageQuote .qb5 .qp-ticks th,#pageQuote .qb5 .qp-ticks td{line-height:13px;padding:0 2px;font-size:10px}
+/* 走勢圖／K 棒：預設高很多（還是可以拖分隔線調整，點兩下恢復這個預設） */
+#pageQuote .qb5 .qp-chart{flex-basis:var(--qb5ChartH,46%);min-height:120px}
+/* 四格看盤（2026-12-14，仿群益商品盤勢 2×2）：每格左邊走勢圖＋量，右邊統計／內外盤／五檔／逐筆；右欄預設佔一半，可拖拉 */
+.qb.qb4{min-height:680px}
+.qb4 .qp-side{width:50%;max-width:560px;min-width:300px}
+.qb4 .qp-st td{line-height:15px}
+.qb4 .qp-b5 td{line-height:15px}
+.qb4 .qp-ticks td{line-height:15px}
+.qb4 .qp-head{flex-wrap:wrap;row-gap:2px}
+#pageQuote.q-full .qb.qb4{min-height:0;flex:1}

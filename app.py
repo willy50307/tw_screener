@@ -344,10 +344,45 @@ def _shares(c):
     return _SHARES.get(c) or None
 
 
+_PE = {"day": None, "pe": {}}
+
+
+def _pe_live(c, z, ref):
+    """本益比：data/meta.json 的本益比（證交所 BWIBBU／櫃買，昨收算的）× 現價 ÷ 昨收 ≈ 用現價算的本益比；沒有（虧損、ETF）回 None"""
+    day = dt.date.today()
+    if _PE["day"] != day:
+        _PE["day"] = day
+        try:
+            with open(notice.META_PATH, encoding="utf-8") as f:
+                _PE["pe"] = json.load(f).get("pe", {})
+        except Exception:
+            _PE["pe"] = {}
+    try:
+        pe = float(_PE["pe"].get(c) or 0)
+    except (TypeError, ValueError):
+        return None
+    if pe <= 0:
+        return None
+    return round(pe * z / ref, 2) if z and ref else pe
+
+
+def _est_vol(total):
+    """估計量：今天累計張數 ÷ 上市大盤過去 20 天這個時間已成交的比例（est.py 的曲線）；盤前、收盤後回 None"""
+    if not total:
+        return None
+    try:
+        import est
+        v, f, _ = est.estimate("tse", total)
+    except Exception:
+        return None
+    return v if v and f and f < 1 else None
+
+
 @app.get("/api/rt/board")
 def rt_board():
-    """五格看盤：A、B 兩組共 10 格都訂逐筆＋五檔，只回傳正在看的那組（grp=0/1，每組 5 格）的五檔、最近逐筆、1 分K"""
-    codes = ([c.strip() for c in request.args.get("codes", "").split(",")] + [""] * 10)[:10]
+    """四格看盤：A、B 兩組共 8 格都訂逐筆＋五檔，只回傳正在看的那組（grp=0/1，每組 4 格）的五檔、最近逐筆、1 分K、估計量、本益比"""
+    n = 4
+    codes = ([c.strip() for c in request.args.get("codes", "").split(",")] + [""] * n * 2)[:n * 2]
     grp = 1 if request.args.get("grp") == "1" else 0
     p = settings.load()
     if codes != p.get("rt_board"):
@@ -355,11 +390,11 @@ def rt_board():
         settings.save(p)
     if not capital.ready():
         return jsonify(ready=False, msg=capital.status["msg"], rec=capital.record_status())
-    capital.pin(codes[grp * 5:grp * 5 + 5] + codes[(1 - grp) * 5:(1 - grp) * 5 + 5])   # 正在看的那組先訂
+    capital.pin(codes[grp * n:grp * n + n] + codes[(1 - grp) * n:(1 - grp) * n + n])   # 正在看的那組先訂
     capital.subscribe([c for c in codes if c])
     names = _names_of([c for c in codes if c])
     out = []
-    for c in codes[grp * 5:grp * 5 + 5]:
+    for c in codes[grp * n:grp * n + n]:
         if not c:
             out.append(None)
             continue
@@ -369,7 +404,8 @@ def rt_board():
         st, cum = capital.tick_stats(t)
         out.append({"code": c, "name": names.get(c, ""), "ref": q.get("y"), "q": q, "best5": capital._best5.get(c),
                     "ticks": [list(x) + [s] for x, s in zip(t[-300:], cum[-300:])], "n": len(t), "st": st,
-                    "slots": capital.slots5(t), "shares": _shares(c),
+                    "slots": capital.slots5(t), "shares": _shares(c), "est": _est_vol(st.get("total")),
+                    "pe": _pe_live(c, st.get("last") or q.get("z"), q.get("y")),
                     "bars": [[int(r.date), r.open, r.high, r.low, r.close, int(r.volume / 1000)] for r in b.itertuples()]})
     return jsonify(ready=True, panes=out, rec=capital.record_status())
 
