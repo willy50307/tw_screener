@@ -1065,3 +1065,6 @@ header .sub,header .status{font-size:11px;white-space:nowrap;overflow:hidden;tex
 .qp-left{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
 .qp-left .qp-chart{flex:1;min-height:80px}
 .qp-left .qp-dt{max-height:45%;overflow:auto;flex-shrink:0}
+/* 竭盡模式（2026-12-14）：平衡／嚴格／小哥式時，切段跟門檻由模式決定 */
+body.dt-modex .dt-brk, body.dt-modex label:has(#dtOrig), body.dt-modex .dt-nowcfg{opacity:.35;pointer-events:none}
+#dtMode{margin-left:3px}

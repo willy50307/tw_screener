@@ -17,10 +17,28 @@
 //     大單：連外期間某一筆內盤成交 ≥ max(大單張數, 這段每格平均量 × 倍數)，就算那格外盤還是贏也提醒（拉上去有人倒大單）；連內期間反過來看外盤大單（有人承接）。
 //     漲不動／跌不動：這段已經連到點燈的次數，主動方還在贏，但連續 N 格沒創新高（連內 = 沒創新低）。
 //     竭盡強度：翻號那幾格的量 ÷ 這段每格平均量，越大越像真的竭盡（環宇-KY(4991) 7/11 −1 次 390 張那種）。
+// 2026-12-14 加「竭盡模式」（willy：現行／平衡／嚴格／小哥式自己切換；回推報告 analysis/竭盡燈號回推_連次連量與五檔_20261214.pdf）：
+//   現行 = 上面那套（連次 ≥ N 且 均量比 ≥ M 點燈，亮著的段翻號 = 竭盡）。
+//   其他三種：這段每出現一格反方向格就檢查（只用那一刻以前的數字）——
+//     連次 ≥ n、連量占今日 ≥ vp%（這段連量 ÷ 今天到現在總量，扣開盤集合競價那格）、
+//     推幅 ≥ mv%（這段從起點推到最高／最低，以昨收算）、竭盡強度 ≥ ps（這格起累積的反向量 ÷ 這段每格平均量）→ 竭盡。
+//     同一段亮過以後要再創新高（連內 = 新低）才會再亮。條件裡除了竭盡強度都到了 = 點燈框起來（不叫）。
+//   切段：平衡 = 量打斷 50%；嚴格、小哥式 = 原版一格就翻號（這時「原版」「打斷%」的設定不作用）。
 // 只算「已經走完」的 5 秒格，正在跑的那 5 秒不算，燈號才不會一下亮一下滅。
 const DT_SEC = 5;
 const DT_WAVE_N = 5;   // 連次至少這麼多才算一波（第幾波、量比上波用）
-const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3, brk: 50, win: 30, orig: false, bigQ: 50, bigX: 1, stall: 6};   // brk/win = 反方向累積到最近 win 秒量的 brk% 才打斷   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
+const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3, brk: 50, win: 30, orig: false, bigQ: 50, bigX: 1, stall: 6, mode: "now"};   // brk/win = 反方向累積到最近 win 秒量的 brk% 才打斷   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
+// 竭盡模式：seg = 切段的打斷 %（null = 用畫面上的原版／打斷設定）；o = 買盤竭盡（連外被打斷）、i = 賣盤竭盡（連內被打斷）的門檻
+const DT_MODES = {
+  now:    {name: "現行", seg: null, tip: "連次≥N 且 均量比≥M 點燈，亮著的段翻號 = 竭盡（原本的做法）"},
+  bal:    {name: "平衡", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0},
+           tip: "量打斷50%切段。買盤竭盡：連外≥5、占今日≥0.5%、推幅≥0.6%、竭盡強度≥0.5；賣盤竭盡：連內≥3、推幅≥1%。回推：精準約46%、抓到大轉折約70%，每檔每天約13次"},
+  strict: {name: "嚴格", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0},
+           tip: "一格翻號切段。買盤竭盡：連外≥5、占今日≥0.5%、推幅≥0.8%、竭盡強度≥0.5；賣盤竭盡：連內≥5、占今日≥1%、推幅≥0.6%。回推：精準約63%、每檔每天約2次"},
+  xg:     {name: "小哥式", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0},
+           tip: "一格翻號切段，不看推幅：連次≥5、占今日≥1% 的段被一格反方向打斷就亮（富喬1815 12/10 9:07、華邦電2344 12/11 9:08 都會亮）。回推：精準約37~44%、每檔每天約9~15次"},
+};
+const dtMode = (opt = dtOpt) => DT_MODES[opt.mode] || DT_MODES.now;
 const dtRuns = {};   // 代號 -> {name, runs}：最近算出來的每一段，匯出 CSV 用
 let dtOpt = (() => { try { return {...DT_DEF, ...JSON.parse(localStorage.getItem("dtOpt") || "{}")}; } catch(e) { return {...DT_DEF}; } })();
 const dtSave = () => { try { localStorage.setItem("dtOpt", JSON.stringify(dtOpt)); } catch(e) {} };
@@ -47,14 +65,20 @@ const dtNow = () => Math.floor(Date.now() / 1000 - new Date().getTimezoneOffset(
 // 沒到就當零星插單：這段不歸零、不加連次，插單量另外記（ins）。一路下殺時零星買單不會把綠的連次洗掉。
 // 每段另外算：占比（這段裡主動方的量占幾成，含插單）、量縮比（最近 1 分鐘量 ÷ 這段平均每分鐘量）、
 //            第幾波（同方向上一段被這段破低／過高就 +1，不然從 1 重算）、量比上波（這段連量 ÷ 同方向上一段連量）
-function dtCalc(slots, now, opt = dtOpt){
+function dtCalc(slots, now, opt = dtOpt, ref = null){
   const ev = [], last = {o: null, i: null}, runs = [], prev = {o: null, i: null};
-  const W = Math.max(DT_SEC, opt.win || 30), B = opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
-  let cum = 0, run = null, avg5 = null, pend = [];
+  const M = dtMode(opt), MX = M.seg != null ? M : null;   // MX = 新的竭盡模式（平衡／嚴格／小哥式）
+  const W = Math.max(DT_SEC, opt.win || 30), B = MX ? MX.seg / 100 : opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
+  let cum = 0, run = null, avg5 = null, pend = [], vOpen = null;
+  const refP = ref || (slots.length ? slots[0][4] : 0);
+  const cumEx = () => cum - (vOpen || 0);   // 今天到現在總量，扣開盤集合競價那格
+  const mvOf = r => refP ? (r.side === "o" ? r.hh - r.p0 : r.p0 - r.ll) / refP * 100 : 0;   // 推幅 %
+  const vpOf = r => cumEx() > 0 ? r.vol / cumEx() * 100 : 0;                                // 連量占今日 %
   const mk = (side, s, p) => ({side, n: 0, vol: 0, ov: 0, iv: 0, ins: 0, insN: 0, start: s, p0: p, lo: p, hi: p, lit: false, spike: false,
                                maxRatio: null, cs: [], prevSame: prev[side], ext2: null, stallN: 0, stalled: false, big: 0, bigMax: 0});
   const add = (r, x, counted) => {   // x = [秒, 外, 內, 量, 價, 當時5秒均量, 外盤最大單筆, 內盤最大單筆, 最高, 最低]
     r.ov += x[1]; r.iv += x[2]; r.p = x[4]; r.lo = Math.min(r.lo, x[4]); r.hi = Math.max(r.hi, x[4]);
+    r.hh = Math.max(r.hh ?? -Infinity, x[8] ?? x[4]); r.ll = Math.min(r.ll ?? Infinity, x[9] ?? x[4]);   // 含 5 秒內最高最低（推幅用）
     if (!counted) return;
     // 大單警示：主動方這格還是贏，但裡面有反方向的單筆大單（連外看內盤大單 = 有人倒貨；連內看外盤大單 = 有人承接）
     const opp = r.side === "o" ? x[7] : x[6], per = r.n ? r.vol / r.n : 0;
@@ -70,7 +94,11 @@ function dtCalc(slots, now, opt = dtOpt){
     r.ratio = x[5] ? r.vol / r.n / x[5] : null;
     if (r.ratio != null) r.maxRatio = Math.max(r.maxRatio ?? 0, r.ratio);
     r.spike = r.ratio != null && r.ratio >= opt.m;
-    if (opt.lamp && !r.lit && r.n >= opt.n && r.spike) { r.lit = true; ev.push({t: x[0], kind: "lit", side: r.side, n: r.n, vol: r.vol, p: x[4], ratio: r.ratio}); }
+    if (MX) {   // 新模式：反方向格以外的條件都到了 = 點燈框起來（不叫）
+      const c = MX[r.side];
+      r.mv = mvOf(r); r.vp = vpOf(r);
+      if (opt.lamp && !r.lit && r.n >= c.n && r.vp >= c.vp && r.mv >= c.mv) r.lit = true;
+    } else if (opt.lamp && !r.lit && r.n >= opt.n && r.spike) { r.lit = true; ev.push({t: x[0], kind: "lit", side: r.side, n: r.n, vol: r.vol, p: x[4], ratio: r.ratio}); }
     if (!r.stalled && r.lit && r.stallN >= opt.stall) {   // 爆量（點燈）之後才算「爆量漲不動」
       r.stalled = true;
       if (opt.lamp) ev.push({t: x[0], kind: "stall", side: r.side, n: r.n, vol: r.vol, p: x[4], k: r.stallN, ext: r.ext2});
@@ -82,6 +110,7 @@ function dtCalc(slots, now, opt = dtOpt){
     // 今天到上一格為止每 5 秒平均量：09:00 開盤到現在經過幾格（13:25~13:30 收盤集合競價前沒有成交，最多算到 13:25 再加收盤那格）
     const d9 = s - s % 86400 + 9 * 3600, el = Math.floor((Math.min(s, d9 + 16500) - d9) / DT_SEC);
     avg5 = el >= 12 && cum > 0 ? cum / el : null;   // 開盤第一分鐘還沒有基準
+    if (vOpen == null) vOpen = s % 86400 <= 9 * 3600 + 5 ? v : 0;   // 開盤集合競價那格
     cum += v;
     const side = o > i ? "o" : i > o ? "i" : null, x = [s, o, i, v, p, avg5, bo || 0, bi || 0, hw ?? p, lw ?? p];
     if (!side) { if (run) add(run, x, false); continue; }
@@ -91,12 +120,20 @@ function dtCalc(slots, now, opt = dtOpt){
       pend = []; add(run, x, true); continue;
     }
     pend.push(x); add(run, x, false);
+    if (MX && opt.lamp) {   // 新模式：每一格反方向格都檢查竭盡
+      const c = MX[run.side], pv = pend.reduce((a, y) => a + y[3], 0), ps = run.n && run.vol ? pv / (run.vol / run.n) : 0;
+      const mv = mvOf(run), vp = vpOf(run), ext = run.side === "o" ? run.hh : run.ll;
+      if (run.n >= c.n && vp >= c.vp && mv >= c.mv && ps >= c.ps && (run.exhExt == null || (run.side === "o" ? ext > run.exhExt : ext < run.exhExt))) {
+        run.exhExt = ext; run.exhN = (run.exhN || 0) + 1;
+        ev.push({t: x[0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: x[4], from: run.start, fv: pv, str: ps, mv, vp, mode: M.name, again: run.exhN > 1});
+      }
+    }
     const recent = run.cs.slice(-Math.round(W / DT_SEC)).reduce((a, c) => a + c[1], 0);   // 這段最近 6 格（30 秒）算進連次的量
     if (pend.reduce((a, y) => a + y[3], 0) >= B * recent) {   // 反方向量夠大：真的翻轉
       run.ov -= pend.reduce((a, y) => a + y[1], 0); run.iv -= pend.reduce((a, y) => a + y[2], 0);   // 這幾格算給新的一段
       const pv = pend.reduce((a, y) => a + y[3], 0);
       run.flipVol = pv; run.flipStr = run.n ? pv / (run.vol / run.n) : null;   // 竭盡強度：翻號那幾格量 ÷ 這段每格平均量
-      if (run.lit) ev.push({t: pend[0][0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: pend[0][4], from: run.start, fv: pv, str: run.flipStr});
+      if (run.lit && !MX) ev.push({t: pend[0][0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: pend[0][4], from: run.start, fv: pv, str: run.flipStr});
       run.p = run.pc; close(run);
       run = mk(side, pend[0][0], pend[0][4]);
       for (const y of pend) add(run, y, true);
@@ -125,11 +162,12 @@ function dtCfgHTML(){
       <input type="checkbox" id="dtOn" ${dtOpt.on ? "checked" : ""}> 當沖神器</label>
     <label title="每格下面的紀錄只列連次到這個數字以上的段（只影響顯示，匯出 CSV 是全部）">紀錄列連次≥<input type="number" id="dtMinN" min="1" max="99" value="${dtOpt.minN}"></label>
     <label title="小哥原版：每 5 秒只要反方向贏一格，連次就翻號（紅 +N 變綠 −1）。不勾 = 用右邊的打斷門檻，零星插單不打斷"><input type="checkbox" id="dtOrig" ${dtOpt.orig ? "checked" : ""}> 原版</label>
+    <label title="${Object.values(DT_MODES).map(m => m.name + "：" + m.tip).join("\n")}">竭盡模式<select id="dtMode">${Object.entries(DT_MODES).map(([k, m]) => `<option value="${k}" ${dtOpt.mode === k ? "selected" : ""}>${m.name}</option>`).join("")}</select></label>
     <label class="dt-brk" title="反方向的量要累積到「這段最近 6 格（30 秒）算進連次的量」的幾 % 才算翻轉；沒到就當零星插單，連次不歸零">打斷≥<input type="number" id="dtBrk" min="5" max="500" step="5" value="${dtOpt.brk}">%</label>
     <button class="btn ghost" id="dtCsv" title="把這組每一段連續（方向、時間、連次、連量、均量比、價格、下一段）存成 CSV，用 Excel 統計">📥 匯出連次紀錄</button>
     <label title="輔助提醒（預設關）：連次、均量比到門檻就框起來；框起來的段被反方向打斷就叫一聲「竭盡」"><input type="checkbox" id="dtLamp" ${dtOpt.lamp ? "checked" : ""}> 點燈提醒</label>
-    <span class="dt-lampcfg"><label title="連續幾格同方向才點燈">連次≥<input type="number" id="dtN" min="2" max="99" value="${dtOpt.n}"></label>
-    <label title="這段每 5 秒平均量是今天平均的幾倍才算爆量">爆量≥<input type="number" id="dtM" min="1" max="50" step="0.5" value="${dtOpt.m}">倍</label>
+    <span class="dt-lampcfg"><label class="dt-nowcfg" title="（現行模式）連續幾格同方向才點燈">連次≥<input type="number" id="dtN" min="2" max="99" value="${dtOpt.n}"></label>
+    <label class="dt-nowcfg" title="（現行模式）這段每 5 秒平均量是今天平均的幾倍才算爆量">爆量≥<input type="number" id="dtM" min="1" max="50" step="0.5" value="${dtOpt.m}">倍</label>
     <label title="大單警示：連外期間出現單筆內盤成交（連內期間看外盤）≥ 這個張數，而且 ≥ 這段每格平均量 × 右邊倍數，就算那格主動方還是贏也提醒">大單≥<input type="number" id="dtBigQ" min="1" max="99999" value="${dtOpt.bigQ}">張且≥<input type="number" id="dtBigX" min="0" max="50" step="0.5" value="${dtOpt.bigX}">倍</label>
     <label title="漲不動／跌不動：連次到點燈門檻以上、主動方還在贏，但連續幾格沒創新高（連內 = 新低）就提醒">漲不動≥<input type="number" id="dtStall" min="2" max="99" value="${dtOpt.stall}">格</label>
     <button class="btn ghost" id="dtSnd" title="點燈、竭盡時發出聲音">${dtOpt.sound ? "🔔" : "🔕"}</button></span>
@@ -142,7 +180,9 @@ function dtCfgBind(){
   $("dtN").onchange = e => { dtOpt.n = Math.max(2, +e.target.value || DT_DEF.n); re(); };
   $("dtM").onchange = e => { dtOpt.m = Math.max(1, +e.target.value || DT_DEF.m); re(); };
   $("dtBrk").onchange = e => { dtOpt.brk = Math.max(1, +e.target.value || DT_DEF.brk); re(); };
-  $("dtOrig").onchange = e => { dtOpt.orig = e.target.checked; document.body.classList.toggle("dt-orig", dtOpt.orig); re(); };
+  $("dtOrig").onchange = e => { dtOpt.orig = e.target.checked; dtModeCls(); re(); };
+  $("dtMode").onchange = e => { dtOpt.mode = e.target.value in DT_MODES ? e.target.value : "now"; e.target.title = dtMode().tip; dtModeCls(); re(); };
+  $("dtMode").title = dtMode().tip;
   $("dtBigQ").onchange = e => { dtOpt.bigQ = Math.max(1, +e.target.value || DT_DEF.bigQ); re(); };
   $("dtBigX").onchange = e => { dtOpt.bigX = Math.max(0, +e.target.value || 0); re(); };
   $("dtStall").onchange = e => { dtOpt.stall = Math.max(2, +e.target.value || DT_DEF.stall); re(); };
@@ -152,8 +192,14 @@ function dtCfgBind(){
   $("dtSnd").onclick = e => { dtOpt.sound = !dtOpt.sound; e.target.textContent = dtOpt.sound ? "🔔" : "🔕"; dtSave(); if (dtOpt.sound) dtBeep("lit"); };
   document.body.classList.toggle("dt-off", !dtOpt.on);
   document.body.classList.toggle("dt-lamp", dtOpt.lamp);
-  document.body.classList.toggle("dt-orig", dtOpt.orig);
+  dtModeCls();
   dtLogShow();
+}
+// 竭盡模式不是「現行」時，切段由模式決定：原版／打斷% 變灰、現行的連次/爆量門檻變灰
+function dtModeCls(){
+  const M = dtMode();
+  document.body.classList.toggle("dt-orig", M.seg == null ? dtOpt.orig : M.seg === 0);
+  document.body.classList.toggle("dt-modex", M.seg != null);
 }
 function dtLogShow(){
   const el = $("dtLog");
@@ -183,6 +229,7 @@ const dtEvTxt = (e, nm) => {
   if (e.kind === "lit") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "紅燈亮" : "綠燈亮"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，均量比 ${e.ratio.toFixed(1)} 倍 @${qNum(e.p)}`;
   if (e.kind === "big") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "連外中有內盤大單" : "連內中有外盤大單"} ${dtV(e.q)} 張（這段每格平均 ${dtV(e.per)} 張）：${side} ${e.n} 次 @${qNum(e.p)}`;
   if (e.kind === "stall") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "漲不動" : "跌不動"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，${e.k} 格沒${e.side === "o" ? "過高" : "破低"} ${qNum(e.ext)} @${qNum(e.p)}`;
+  if (e.mode) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}${e.again ? "・再創" + (e.side === "o" ? "高" : "低") : ""}］：${side} ${e.n} 次 ${dtV(e.vol)} 張（占今日 ${e.vp.toFixed(1)}%、推幅 ${e.mv.toFixed(1)}%），反向 ${dtV(e.fv)} 張（強度 ${e.str.toFixed(1)} 倍） @${qNum(e.p)}`;
   return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}：${side} ${e.n} 次 ${dtV(e.vol)} 張結束，翻號 ${dtV(e.fv)} 張${e.str != null ? `（強度 ${e.str.toFixed(1)} 倍${e.str >= 2 ? "，強" : "，弱"}）` : ""} @${qNum(e.p)}`;
 };
 const dtEvCls = e => e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" ? "dt-warn" : (e.side === "o" ? "up" : "down");
@@ -194,7 +241,7 @@ function dtDraw(i, p, now){
   if (!p || !dtOpt.on) { el.innerHTML = ""; return; }
   const slots = p.slots || dtSlots(p.ticksAll || []);
   // r = 走完的格子（點燈、竭盡、提醒用，不會閃）；rl = 連正在跑的這 5 秒也算進去（顯示用，每秒跟著逐筆跳）
-  const r = dtCalc(slots, now), rl = dtCalc(slots, Infinity), run = rl.run, st = p.st || {};
+  const r = dtCalc(slots, now, dtOpt, p.ref), rl = dtCalc(slots, Infinity, dtOpt, p.ref), run = rl.run, st = p.st || {};
   const nm = `${p.name || ""}(${p.code})`;
   // 分子分母：上面 = 連次、下面 = 連量（張）；紅 = 外盤連次、綠 = 內盤連次。一邊是正在連的這段，另一邊是上一段（淡一點）
   const pct = v => v == null ? "–" : (v * 100).toFixed(0) + "%", x2 = v => v == null ? "–" : v.toFixed(2);
@@ -229,7 +276,7 @@ function dtDraw(i, p, now){
       <span title="同方向第幾波（比上一波破低／過高才 +1），括號 = 這波連量 ÷ 上一波連量">第<b>${run ? run.wave : "–"}</b>波${run && run.vsPrev != null ? ` <b>${run.vsPrev.toFixed(2)}</b>倍` : ""}</span>
       <span title="週轉率 = 今天成交股數 ÷ 發行股數">週轉 <b>${turn}</b></span></div>
     ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${dtEvCls(e)}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
-      : `<div class="k">還沒有點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）</div>`}</div>` : ""}
+      : `<div class="k">還沒有${dtMode().seg == null ? `點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）` : `竭盡（${dtMode().name}模式）`}</div>`}</div>` : ""}
     <div class="dt-runwrap">${runTbl}</div>`;
   // 新事件：叫一聲、這格閃一下、最上面那列記一筆；第一次畫（或重播拉時間軸跳過去）的舊事件不叫
   let seen = dtSeen[p.code];
