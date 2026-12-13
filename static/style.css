@@ -1068,3 +1068,12 @@ header .sub,header .status{font-size:11px;white-space:nowrap;overflow:hidden;tex
 /* 竭盡模式（2026-12-14）：平衡／嚴格／小哥式時，切段跟門檻由模式決定 */
 body.dt-modex .dt-brk, body.dt-modex label:has(#dtOrig), body.dt-modex .dt-nowcfg{opacity:.35;pointer-events:none}
 #dtMode{margin-left:3px}
+/* 12/14：當沖神器的提醒、每段紀錄可以上下捲回看；四格的五檔縮小，讓成交明細多幾行 */
+.dt-ev,#pageQuote .dt-ev{max-height:50px;overflow-y:auto}
+#pageQuote .dt-runwrap{max-height:96px}
+.qb4 .qp-b5 th{line-height:11px;font-size:10px;padding:0 2px}
+.qb4 .qp-b5 td{line-height:11px;font-size:10px;padding:0 2px}
+.qb4 .qp-b5 td.bb span,.qb4 .qp-b5 td.ab span{height:7px}
+.qp-left .qp-dt{overflow:hidden;display:flex;flex-direction:column}
+.qp-left .qp-dt > .dt-row,.qp-left .qp-dt > .dt-ev{flex-shrink:0}
+.qp-left .qp-dt .dt-runwrap,#pageQuote .qp-left .dt-runwrap{flex:1 1 auto;min-height:30px;max-height:none}

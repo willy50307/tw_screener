@@ -258,7 +258,7 @@ function dtDraw(i, p, now){
   const sc0 = run ? (run.side === "o" ? "up" : "down") : "";
   dtRuns[p.code] = {name: p.name || "", runs: rl.runs, cur: run};
   // 每一段的紀錄（最新在上面）：時間、方向、連次/連量、占比、量縮、第幾波、價格變化（滑鼠移上去看插單、均量比、量比上波）
-  const rows = [...(run ? [{...run, live: true}] : []), ...rl.runs.slice().reverse()].filter(x => x.live || x.n >= dtOpt.minN).slice(0, 40);
+  const rows = [...(run ? [{...run, live: true}] : []), ...rl.runs.slice().reverse()].filter(x => x.live || x.n >= dtOpt.minN).slice(0, 400);   // 12/14 改：全部列出來，可以往下捲回看
   const runTbl = `<table class="dt-runs"><tr><th>時間</th><th></th><th>次/量</th><th title="這段裡主動方的量占幾成（含插單）">占比</th><th title="最近 1 分鐘量 ÷ 這段平均每分鐘量（2 分鐘以上的段才算）">量縮</th><th title="同方向第幾波：比上一波破低／過高就 +1">波</th><th>價格</th></tr>` + rows.map(x => {
     const d = x.p - x.p0, sc = x.side === "o" ? "up" : "down";
     return `<tr class="${x.live ? "live" : ""}" title="${qHM(x.start, true)}~${qHM(x.t ?? x.start, true)} 插單 ${x.ins} 張（${x.insN} 格）、均量比 ${x2(x.ratio)}、量比上波 ${x2(x.vsPrev)}、反向大單 ${x.big} 次（最大 ${x.bigMax} 張）${x.stalled ? "、有滯漲／止跌" : ""}${x.flipStr != null ? `、翻號量 ${x.flipVol} 張（強度 ${x.flipStr.toFixed(1)} 倍）` : ""}">
@@ -267,7 +267,9 @@ function dtDraw(i, p, now){
       <td>${x.wave}${x.vsPrev != null ? `<span class="k">(${x.vsPrev.toFixed(1)})</span>` : ""}</td>
       <td>${qNum(x.p0)}→${qNum(x.p)} <span class="${d > 0 ? "up" : d < 0 ? "down" : "k"}">${d > 0 ? "+" : ""}${+d.toFixed(2)}</span></td></tr>`;
   }).join("") + `</table>`;
-  const evs = dtOpt.lamp ? r.ev.slice(-3).reverse() : [];
+  const evs = dtOpt.lamp ? r.ev.slice(-300).reverse() : [];   // 12/14 改：今天全部的提醒（最新在上），可以往下捲回看
+  // 每秒重畫會把捲動位置歸零：先記住，畫完還原（往下捲在看舊的時候，新的一筆插在最上面，畫面不跳）
+  const keep = [".dt-ev", ".dt-runwrap"].map(q => { const n = el.querySelector(q); return n ? [q, n.scrollTop, n.scrollHeight] : null; });
   el.innerHTML = `<div class="dt-row">${box("o")}${box("i")}</div>
     <div class="dt-row dt-sub">
       <span title="均量比 = 正在連的這段，每 5 秒平均成交量 ÷ 今天開盤到現在每 5 秒平均成交量（今天 5 秒均量 ${rl.avg5 ? rl.avg5.toFixed(1) : "–"} 張）">均量比 <b class="${sc0}">${x2(run && run.ratio)}</b></span>
@@ -278,6 +280,11 @@ function dtDraw(i, p, now){
     ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${dtEvCls(e)}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
       : `<div class="k">還沒有${dtMode().seg == null ? `點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）` : `竭盡（${dtMode().name}模式）`}</div>`}</div>` : ""}
     <div class="dt-runwrap">${runTbl}</div>`;
+  for (const k of keep) {
+    if (!k || k[1] <= 0) continue;
+    const n = el.querySelector(k[0]);
+    if (n) n.scrollTop = k[1] + (n.scrollHeight - k[2]);
+  }
   // 新事件：叫一聲、這格閃一下、最上面那列記一筆；第一次畫（或重播拉時間軸跳過去）的舊事件不叫
   let seen = dtSeen[p.code];
   const first = !seen;
