@@ -37,7 +37,17 @@ const DT_MODES = {
            tip: "一格翻號切段。買盤竭盡：連外≥5、占今日≥0.5%、推幅≥0.8%、竭盡強度≥0.5；賣盤竭盡：連內≥5、占今日≥1%、推幅≥0.6%。回推：精準約63%、每檔每天約2次"},
   xg:     {name: "小哥式", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0},
            tip: "一格翻號切段，不看推幅：連次≥5、占今日≥1% 的段被一格反方向打斷就亮（富喬1815 12/10 9:07、華邦電2344 12/11 9:08 都會亮）。回推：精準約37~44%、每檔每天約9~15次"},
+  // 12/14 第二批（willy：上漲中途休息就跳買盤竭盡、下跌途中一直跳賣盤竭盡不實用 → 要推了好幾段、真的推不動才亮）
+  bals:   {name: "平衡・強", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, strong: {w: 45, a: 2, b: 2, e: 1},
+           tip: "平衡模式亮的燈再篩：過去45分鐘波段已經推了≥2%、中間至少推了2段（每段回檔≥0.5%），而且同方向上一個強燈之後價格要再往前推≥1%才再亮（下跌途中不會一直跳）。回推：買盤竭盡精準約40%（平衡原本約15%，以2%大轉折算）、每檔每天約1~2次"},
+  xgs:    {name: "小哥式・強", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, strong: {w: 45, a: 2, b: 2, e: 1},
+           tip: "小哥式亮的燈再用同樣的波段條件篩（波段≥2%、推了≥2段、同方向要再推≥1%才再亮）"},
+  eff:    {name: "量價背離", seg: 50, bar: "eff", tip: "看5分K（willy 思路，富喬1815 11/12）：前面幾根紅K用一定的量就推了好幾%，這根量≥前面推升K的平均量，漲幅卻不到它們的一半（收黑也算）、高點還在波段高附近 = 買盤竭盡（費力沒結果）。賣盤竭盡鏡像。5分K收盤才判斷。另外推升≥2根後第一根黑K會跳黃色「轉弱警告」"},
+  conf:   {name: "量縮確認", seg: 50, bar: "conf", tip: "看1分K：45分鐘內波段≥3%、高點（低點）之後5分鐘以上沒再創高（新低），這段時間每分鐘量不到波段平均的一半、價格還在高（低）點1.5%內 = 推不動／跌不動。比較晚亮，但比較少假訊號"},
 };
+// 量價背離、量縮確認的參數（回推結果，見 analysis/exhaust_lamp/effort.py、confirm.py）
+const DT_EFF = {o: {A: 2, P: 1, V: 1.0, RR: 0.5, LB: 12}, i: {A: 2, P: 2, V: 1.0, RR: 0.5, LB: 12}};
+const DT_CONF = {o: {A: 3, M: 5, R: 0.5, P: 1, N: 1.5}, i: {A: 3, M: 12, R: 0.4, P: 1, N: 1.5}};
 const dtMode = (opt = dtOpt) => DT_MODES[opt.mode] || DT_MODES.now;
 const dtRuns = {};   // 代號 -> {name, runs}：最近算出來的每一段，匯出 CSV 用
 let dtOpt = (() => { try { return {...DT_DEF, ...JSON.parse(localStorage.getItem("dtOpt") || "{}")}; } catch(e) { return {...DT_DEF}; } })();
@@ -68,8 +78,10 @@ const dtNow = () => Math.floor(Date.now() / 1000 - new Date().getTimezoneOffset(
 function dtCalc(slots, now, opt = dtOpt, ref = null){
   const ev = [], last = {o: null, i: null}, runs = [], prev = {o: null, i: null};
   const M = dtMode(opt), MX = M.seg != null ? M : null;   // MX = 新的竭盡模式（平衡／嚴格／小哥式）
+  const quiet = !!(MX && (MX.strong || MX.bar));   // 12/14 第二批模式：只跳竭盡（和轉弱警告），不跳大單、漲不動／跌不動
   const W = Math.max(DT_SEC, opt.win || 30), B = MX ? MX.seg / 100 : opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
   let cum = 0, run = null, avg5 = null, pend = [], vOpen = null;
+  const hs = [], strongLast = {o: null, i: null};   // hs = 走完的格子 [秒, 最高, 最低]（強弱篩選用）
   const refP = ref || (slots.length ? slots[0][4] : 0);
   const cumEx = () => cum - (vOpen || 0);   // 今天到現在總量，扣開盤集合競價那格
   const mvOf = r => refP ? (r.side === "o" ? r.hh - r.p0 : r.p0 - r.ll) / refP * 100 : 0;   // 推幅 %
@@ -84,7 +96,7 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     const opp = r.side === "o" ? x[7] : x[6], per = r.n ? r.vol / r.n : 0;
     if (opp && r.n >= Math.ceil(opt.n / 2) && opp >= Math.max(opt.bigQ, opt.bigX * per)) {
       r.big++; r.bigMax = Math.max(r.bigMax, opp);
-      if (opt.lamp && (r.lit || r.n >= opt.n)) ev.push({t: x[0], kind: "big", side: r.side, n: r.n, vol: r.vol, p: x[4], q: opp, per});
+      if (opt.lamp && !quiet && (r.lit || r.n >= opt.n)) ev.push({t: x[0], kind: "big", side: r.side, n: r.n, vol: r.vol, p: x[4], q: opp, per});
     }
     // 漲不動／跌不動：主動方還在贏，但連續幾格沒創新高（連內 = 新低）
     const hw = x[8] ?? x[4], lw = x[9] ?? x[4];
@@ -94,14 +106,14 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     r.ratio = x[5] ? r.vol / r.n / x[5] : null;
     if (r.ratio != null) r.maxRatio = Math.max(r.maxRatio ?? 0, r.ratio);
     r.spike = r.ratio != null && r.ratio >= opt.m;
-    if (MX) {   // 新模式：反方向格以外的條件都到了 = 點燈框起來（不叫）
+    if (MX && MX.o) {   // 新模式：反方向格以外的條件都到了 = 點燈框起來（不叫）
       const c = MX[r.side];
       r.mv = mvOf(r); r.vp = vpOf(r);
       if (opt.lamp && !r.lit && r.n >= c.n && r.vp >= c.vp && r.mv >= c.mv) r.lit = true;
-    } else if (opt.lamp && !r.lit && r.n >= opt.n && r.spike) { r.lit = true; ev.push({t: x[0], kind: "lit", side: r.side, n: r.n, vol: r.vol, p: x[4], ratio: r.ratio}); }
+    } else if (!MX && opt.lamp && !r.lit && r.n >= opt.n && r.spike) { r.lit = true; ev.push({t: x[0], kind: "lit", side: r.side, n: r.n, vol: r.vol, p: x[4], ratio: r.ratio}); }
     if (!r.stalled && r.lit && r.stallN >= opt.stall) {   // 爆量（點燈）之後才算「爆量漲不動」
       r.stalled = true;
-      if (opt.lamp) ev.push({t: x[0], kind: "stall", side: r.side, n: r.n, vol: r.vol, p: x[4], k: r.stallN, ext: r.ext2});
+      if (opt.lamp && !quiet) ev.push({t: x[0], kind: "stall", side: r.side, n: r.n, vol: r.vol, p: x[4], k: r.stallN, ext: r.ext2});
     }
   };
   const close = r => { dtFin(r); runs.push(r); last[r.side] = r; if (r.n >= DT_WAVE_N) prev[r.side] = r; };   // 太短的段不當「上一波」
@@ -112,6 +124,7 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     avg5 = el >= 12 && cum > 0 ? cum / el : null;   // 開盤第一分鐘還沒有基準
     if (vOpen == null) vOpen = s % 86400 <= 9 * 3600 + 5 ? v : 0;   // 開盤集合競價那格
     cum += v;
+    if (MX && MX.strong) hs.push([s, hw ?? p, lw ?? p]);
     const side = o > i ? "o" : i > o ? "i" : null, x = [s, o, i, v, p, avg5, bo || 0, bi || 0, hw ?? p, lw ?? p];
     if (!side) { if (run) add(run, x, false); continue; }
     if (!run) { run = mk(side, s, p); add(run, x, true); continue; }
@@ -120,12 +133,19 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
       pend = []; add(run, x, true); continue;
     }
     pend.push(x); add(run, x, false);
-    if (MX && opt.lamp) {   // 新模式：每一格反方向格都檢查竭盡
+    if (MX && MX.o && opt.lamp) {   // 新模式：每一格反方向格都檢查竭盡
       const c = MX[run.side], pv = pend.reduce((a, y) => a + y[3], 0), ps = run.n && run.vol ? pv / (run.vol / run.n) : 0;
       const mv = mvOf(run), vp = vpOf(run), ext = run.side === "o" ? run.hh : run.ll;
       if (run.n >= c.n && vp >= c.vp && mv >= c.mv && ps >= c.ps && (run.exhExt == null || (run.side === "o" ? ext > run.exhExt : ext < run.exhExt))) {
         run.exhExt = ext; run.exhN = (run.exhN || 0) + 1;
-        ev.push({t: x[0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: x[4], from: run.start, fv: pv, str: ps, mv, vp, mode: M.name, again: run.exhN > 1});
+        const sg = MX.strong ? dtStrong(hs, x[0], run.side, ext, refP, MX.strong) : null;
+        let emit = true;
+        if (sg) {   // 強篩選：波段幅度、推了幾段、同方向上一個強燈之後要再往前推 e%
+          const q = strongLast[run.side], fwd = q == null ? Infinity : (x[4] - q) / q * 100 * (run.side === "o" ? 1 : -1);
+          emit = sg.ok && fwd >= MX.strong.e;
+          if (emit) strongLast[run.side] = x[4];
+        }
+        if (emit) ev.push({leg: sg && sg.leg, push: sg && sg.push,t: x[0], kind: "exh", side: run.side, n: run.n, vol: run.vol, p: x[4], from: run.start, fv: pv, str: ps, mv, vp, mode: M.name, again: run.exhN > 1});
       }
     }
     const recent = run.cs.slice(-Math.round(W / DT_SEC)).reduce((a, c) => a + c[1], 0);   // 這段最近 6 格（30 秒）算進連次的量
@@ -141,7 +161,101 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     }
   }
   if (run) { dtFin(run); last[run.side] = run; run.pend = pend.reduce((a, y) => a + y[3], 0); }
+  if (M.bar && opt.lamp && refP) {   // 看 K 棒的模式：竭盡事件另外算
+    const mb = dtMinBars(slots, now);
+    ev.push(...(M.bar === "eff" ? dtEffort(mb, refP, DT_EFF) : dtConfirm(mb, refP, DT_CONF)));
+    ev.sort((a, b) => a.t - b.t);
+  }
   return {run, last, ev, avg5, cum, runs};
+}
+// 強篩選：過去 w 分鐘波段幅度（極值離波段起點幾 %，以昨收算）、波段裡推了幾段（中間回檔 ≥0.5% 算新的一段）
+function dtStrong(hs, t, side, ext, ref, c){
+  let j0 = hs.length; while (j0 > 0 && hs[j0 - 1][0] >= t - c.w * 60) j0--;
+  if (j0 >= hs.length) return {ok: false};
+  let k0 = j0;
+  for (let j = j0; j < hs.length; j++) if (side === "o" ? hs[j][2] < hs[k0][2] : hs[j][1] > hs[k0][1]) k0 = j;
+  const base = side === "o" ? hs[k0][2] : hs[k0][1], leg = (side === "o" ? ext - base : base - ext) / ref * 100;
+  const sg = side === "o" ? 1 : -1, px = [base, ...hs.slice(k0).map(h => side === "o" ? h[1] : h[2])];
+  let n = 1, e = px[0] * sg, la = null;
+  for (const v0 of px.slice(1)) {
+    const v = v0 * sg;
+    if (v > e) { if (la != null && e - la >= Math.abs(e) * 0.5 / 100) n++; e = v; la = null; }
+    else la = la == null ? v : Math.min(la, v);
+  }
+  return {ok: leg >= c.a && n >= c.b, leg, push: n};
+}
+// 5 秒格 → 1 分 K（09:00:05 起、缺的分鐘用上一分收盤補）：[分鐘序號, 高, 低, 收, 量]
+function dtMinBars(slots, now){
+  const by = new Map();
+  for (const x of slots) {
+    const s = x[0], d = s % 86400;
+    if (s + DT_SEC > now) break;
+    if (d < 9 * 3600 + 5 || d > 13 * 3600 + 25 * 60) continue;
+    const m = Math.floor(s / 60); let b = by.get(m);
+    if (!b) by.set(m, b = [m, x[7] ?? x[4], x[8] ?? x[4], x[4], 0]);
+    b[1] = Math.max(b[1], x[7] ?? x[4]); b[2] = Math.min(b[2], x[8] ?? x[4]); b[3] = x[4]; b[4] += x[3];
+  }
+  const ms = [...by.keys()].sort((a, b) => a - b), out = [];
+  if (!ms.length) return out;
+  const lastDone = Math.floor(now / 60) - 1;   // 走完的分鐘才算
+  for (let m = ms[0]; m <= Math.min(ms[ms.length - 1], lastDone); m++) {
+    const b = by.get(m), pc = out.length ? out[out.length - 1][3] : null;
+    out.push(b ? b : [m, pc, pc, pc, 0]);
+  }
+  return out;
+}
+const dtArgExt = (a, i0, i1, max) => { let k = i0; for (let j = i0; j <= i1; j++) if (max ? a[j] > a[k] : a[j] < a[k]) k = j; return k; };
+const dtPushes = (x, step) => { let n = 0, lv = x[0]; for (const v of x.slice(1)) if (v >= lv + step) { const q = Math.floor((v - lv) / step); n += q; lv += q * step; } return n; };
+// 量價背離（5 分 K）：前面推升 K（漲 ≥0.5%）≥P 根，這根量 ≥ V×推升K均量、漲幅 ≤ RR×推升K均漲幅、高點還在波段高 0.3% 內 → 竭盡
+function dtEffort(mb, ref, C){
+  const day0 = mb.length ? mb[0][0] - mb[0][0] % 1440 : 0, by = new Map();
+  for (const b of mb) {
+    const k = Math.floor((b[0] - day0 - 540) / 5); let o = by.get(k);
+    if (!o) by.set(k, o = {m0: b[0], h: b[1], l: b[2], c: b[3], v: 0, n: 0});
+    o.h = Math.max(o.h, b[1]); o.l = Math.min(o.l, b[2]); o.c = b[3]; o.v += b[4]; o.n++;
+  }
+  const K = [...by.values()].filter(o => o.n === 5);   // 走完的 5 分 K 才算
+  const h = K.map(o => o.h), l = K.map(o => o.l), cc = K.map(o => o.c), v = K.map(o => o.v), ev = [];
+  for (const side of ["o", "i"]) {
+    const c = C[side], sg = side === "o" ? 1 : -1, chg = cc.map((x, k) => (x - (k ? cc[k - 1] : ref)) / ref * 100 * sg), used = new Set(), wused = new Set();
+    for (let k = 2; k < K.length; k++) {
+      const j0 = Math.max(0, k - c.LB), a = dtArgExt(side === "o" ? l : h, j0, k, side !== "o");
+      let top = side === "o" ? -Infinity : Infinity;
+      for (let j = a; j <= k; j++) top = side === "o" ? Math.max(top, h[j]) : Math.min(top, l[j]);
+      const leg = (side === "o" ? top - l[a] : h[a] - top) / ref * 100, atx = side === "o" ? h[k] >= top - ref * 0.003 : l[k] <= top + ref * 0.003;
+      if (leg < c.A || !atx || k - a < 2) continue;
+      const pb = []; for (let j = a + 1; j < k; j++) if (chg[j] >= 0.5) pb.push(j);
+      if (pb.length < c.P) continue;
+      const PV = pb.reduce((s, j) => s + v[j], 0) / pb.length, PC = pb.reduce((s, j) => s + chg[j], 0) / pb.length;
+      const t = (K[k].m0 + 5) * 60 - 1, base = {side, n: pb.length, p: cc[k], ext: top, leg, bar: "eff"};
+      if (chg[k] < 0 && !wused.has(a)) { wused.add(a); ev.push({...base, t: t - 1, kind: "warn5", vr: v[k] / PV, cr: chg[k]}); }   // 推升後第一根反向K：轉弱警告
+      if (used.has(a) || v[k] < c.V * PV || chg[k] > c.RR * PC) continue;
+      used.add(a);
+      ev.push({...base, t, kind: "exh", mode: "量價背離", vr: v[k] / PV, cr: chg[k] / PC, vol: v[k], pv: PV, pc: PC, chg: chg[k]});
+    }
+  }
+  return ev;
+}
+// 量縮確認（1 分 K）：45 分鐘內波段 ≥A%、極值後 ≥M 分鐘沒再創、這段每分鐘量 ≤ R×波段每分鐘量、價格離極值 ≤N%
+function dtConfirm(mb, ref, C){
+  const h = mb.map(b => b[1]), l = mb.map(b => b[2]), cc = mb.map(b => b[3]), v = mb.map(b => b[4]), ev = [];
+  for (const side of ["o", "i"]) {
+    const used = new Set(), c = C[side];
+    for (let m = 15; m < mb.length; m++) {
+      const j0 = Math.max(0, m - 45);
+      let a, b, ext, near, pp;
+      if (side === "i") { a = dtArgExt(h, j0, m, true); b = dtArgExt(l, a, m, false); ext = l[b]; near = (cc[m] - ext) / ref * 100; pp = dtPushes(l.slice(a, b + 1).map(x => -x), ref * 0.005); }
+      else { a = dtArgExt(l, j0, m, false); b = dtArgExt(h, a, m, true); ext = h[b]; near = (ext - cc[m]) / ref * 100; pp = dtPushes(h.slice(a, b + 1), ref * 0.005); }
+      const dm = m - b, leg = (side === "i" ? h[a] - l[b] : h[b] - l[a]) / ref * 100;
+      if (dm < Math.max(3, c.M) || dm > c.M + 15 || b - a < 3 || leg < c.A || near > c.N || pp < c.P || used.has(b)) continue;
+      let lv = 0; for (let j = a; j <= b; j++) lv += v[j]; lv /= (b - a + 1);
+      let rv = 0; for (let j = b + 1; j <= m; j++) rv += v[j]; rv /= dm;
+      if (!(lv > 0) || rv / lv > c.R) continue;
+      used.add(b);
+      ev.push({side, t: mb[m][0] * 60 + 59, kind: "exh", mode: "量縮確認", p: cc[m], ext, leg, push: pp, vr: rv / lv, dm, bar: "conf"});
+    }
+  }
+  return ev;
 }
 // 一段的衍生數字：占比、量縮比、第幾波、量比上波
 function dtFin(r){
@@ -229,10 +343,13 @@ const dtEvTxt = (e, nm) => {
   if (e.kind === "lit") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "紅燈亮" : "綠燈亮"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，均量比 ${e.ratio.toFixed(1)} 倍 @${qNum(e.p)}`;
   if (e.kind === "big") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "連外中有內盤大單" : "連內中有外盤大單"} ${dtV(e.q)} 張（這段每格平均 ${dtV(e.per)} 張）：${side} ${e.n} 次 @${qNum(e.p)}`;
   if (e.kind === "stall") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "漲不動" : "跌不動"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，${e.k} 格沒${e.side === "o" ? "過高" : "破低"} ${qNum(e.ext)} @${qNum(e.p)}`;
-  if (e.mode) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}${e.again ? "・再創" + (e.side === "o" ? "高" : "低") : ""}］：${side} ${e.n} 次 ${dtV(e.vol)} 張（占今日 ${e.vp.toFixed(1)}%、推幅 ${e.mv.toFixed(1)}%），反向 ${dtV(e.fv)} 張（強度 ${e.str.toFixed(1)} 倍） @${qNum(e.p)}`;
+  if (e.kind === "warn5") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤轉弱警告" : "賣盤轉弱警告"}：推了 ${e.n} 根之後第一根${e.side === "o" ? "黑" : "紅"}K（量是推升K的 ${e.vr.toFixed(1)} 倍） @${qNum(e.p)}`;
+  if (e.bar === "eff") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［量價背離］：這根5分K量 ${dtV(e.vol)} 張＝推升K的 ${e.vr.toFixed(1)} 倍，${e.chg > 0.05 ? `${e.side === "o" ? "漲" : "跌"}幅只有 ${e.chg.toFixed(1)}%` : `沒再${e.side === "o" ? "漲" : "跌"}（收${e.side === "o" ? "黑" : "紅"} ${Math.abs(e.chg).toFixed(1)}%）`}（推升K平均 ${e.pc.toFixed(1)}%），波段 ${e.leg.toFixed(1)}% @${qNum(e.p)}`;
+  if (e.bar === "conf") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "推不動" : "跌不動"}［量縮確認］：波段 ${e.leg.toFixed(1)}%，${qNum(e.ext)} 之後 ${e.dm} 分鐘沒${e.side === "o" ? "過高" : "破低"}、量只有波段的 ${(e.vr * 100).toFixed(0)}% @${qNum(e.p)}`;
+  if (e.mode) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}${e.again ? "・再創" + (e.side === "o" ? "高" : "低") : ""}］：${side} ${e.n} 次 ${dtV(e.vol)} 張（占今日 ${e.vp.toFixed(1)}%、推幅 ${e.mv.toFixed(1)}%），反向 ${dtV(e.fv)} 張（強度 ${e.str.toFixed(1)} 倍）${e.leg != null ? `，波段 ${e.leg.toFixed(1)}%、第 ${e.push} 段` : ""} @${qNum(e.p)}`;
   return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}：${side} ${e.n} 次 ${dtV(e.vol)} 張結束，翻號 ${dtV(e.fv)} 張${e.str != null ? `（強度 ${e.str.toFixed(1)} 倍${e.str >= 2 ? "，強" : "，弱"}）` : ""} @${qNum(e.p)}`;
 };
-const dtEvCls = e => e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" ? "dt-warn" : (e.side === "o" ? "up" : "down");
+const dtEvCls = e => e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" || e.kind === "warn5" ? "dt-warn" : (e.side === "o" ? "up" : "down");
 
 // 畫一格的當沖神器條：p = 這格資料（slots 或 ticksAll）、now = 算到哪一秒
 function dtDraw(i, p, now){
