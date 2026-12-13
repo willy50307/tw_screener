@@ -1077,3 +1077,4 @@ body.dt-modex .dt-brk, body.dt-modex label:has(#dtOrig), body.dt-modex .dt-nowcf
 .qp-left .qp-dt{overflow:hidden;display:flex;flex-direction:column}
 .qp-left .qp-dt > .dt-row,.qp-left .qp-dt > .dt-ev{flex-shrink:0}
 .qp-left .qp-dt .dt-runwrap,#pageQuote .qp-left .dt-runwrap{flex:1 1 auto;min-height:30px;max-height:none}
+.dt-rest{color:#9aa0a6}
