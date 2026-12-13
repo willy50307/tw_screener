@@ -9,7 +9,6 @@
 <body>
 <header>
   <h1 id="homeBtn" title="回首頁">我的選股王</h1>
-  <nav id="pages"></nav>
   <span class="sub" id="sub"></span>
   <span id="status" class="status"></span>
   <div class="hd-ctrl">
@@ -17,6 +16,8 @@
     <button id="btnUpdate" class="btn">⟳ 更新資料</button>
     <button id="btnSettings" class="btn ghost">⚙ 設定</button>
   </div>
+  <!-- 分頁欄收進最右上角的小選單（2026-12-14）：點 ☰ 打開、點分頁或旁邊就收起來 -->
+  <div class="pg-drop" id="pgDrop"><button id="pgMenuBtn" class="btn ghost" title="切換分頁">☰</button><nav id="pages"></nav></div>
 </header>
 <div id="searchRow" class="s-only"><div class="search">
     <input id="q" placeholder="🔍 查詢任一檔：代號或名稱（Enter）" autocomplete="off">

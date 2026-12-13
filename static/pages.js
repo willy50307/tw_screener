@@ -50,8 +50,18 @@ function renderPages(){
     renderPages();
   });
   $("pgAdd").onclick = () => openPageDlg(null);
+  // 右上角 ☰ 旁邊顯示現在在哪一頁
+  const cur = pagesList().find(p => p.id === curPage), b = $("pgMenuBtn");
+  if (b) b.innerHTML = `☰ <span class="pg-cur">${cur ? (cur.icon || "📄") + " " + cur.name + subName(cur).replace(/<[^>]+>/g, "") : "首頁"}</span>`;
 }
 document.addEventListener("click", e => { if (!e.target.closest(".pgw")) document.querySelectorAll("#pages .pgw.open").forEach(w => w.classList.remove("open")); });
+// 分頁選單：☰ 打開／收起；選了分頁（不是點 ▾）或點到選單外面就收起來
+document.addEventListener("click", e => {
+  const d = $("pgDrop");
+  if (!d) return;
+  if (e.target.closest("#pgMenuBtn")) { d.classList.toggle("open"); return; }
+  if (!e.target.closest("#pgDrop") || (e.target.closest("#pages .pg[data-id], #pages [data-sub], #pgAdd") && !e.target.closest("[data-caret]"))) d.classList.remove("open");
+});
 
 function renderHome(){
   const c = S ? S.counts : {};

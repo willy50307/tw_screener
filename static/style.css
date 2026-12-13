@@ -1033,3 +1033,35 @@ table.dt-runs .yel{color:#ffd600}
 .qb4 .qp-ticks td{line-height:15px}
 .qb4 .qp-head{flex-wrap:wrap;row-gap:2px}
 #pageQuote.q-full .qb.qb4{min-height:0;flex:1}
+/* 2026-12-14 版面收緊：最上面那列縮小、分頁欄收進右上角 ☰ 選單、即時報價控制列擠成一排、當沖神器移到走勢圖上方 */
+header{padding:2px 8px;gap:8px;flex-wrap:nowrap}
+header h1{font-size:14px;white-space:nowrap}
+header .sub,header .status{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hd-ctrl{gap:4px;padding:1px;border-radius:6px;flex-shrink:0}
+.hd-ctrl .btn{padding:2px 8px;font-size:12px;font-weight:normal}
+.pg-drop{position:relative;flex-shrink:0}
+#pgMenuBtn{padding:2px 8px;font-size:12px;white-space:nowrap}
+#pgMenuBtn .pg-cur{color:var(--label);margin-left:2px}
+.pg-drop #pages{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:9500;flex-direction:column;flex-wrap:nowrap;gap:2px;
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px;min-width:200px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.pg-drop.open #pages{display:flex}
+.pg-drop #pages .pg{width:100%;text-align:left;white-space:nowrap}
+.pg-drop #pages .pgw{display:block}
+.pg-drop #pages .pgmenu{top:0;left:auto;right:100%}
+#pageQuote.lu{padding:3px 6px}
+#pageQuote .q-head{gap:6px;margin-bottom:3px;font-size:12px}
+#pageQuote .q-head h2{display:none}
+#pageQuote .q-head .btn{padding:1px 8px;font-size:12px}
+#pageQuote .q-grid-btn{padding:1px 5px}
+#pageQuote .q-head-ctl{gap:5px}
+#pageQuote .q-head-ctl select{padding:1px 4px;font-size:12px;max-width:230px}
+#pageQuote .q-head-ctl .btn,#pageQuote .q-grp .btn{padding:1px 8px}
+#pageQuote .q-grp .btn .k{font-size:11px}
+#pageQuote .qr-play{gap:5px}
+#pageQuote #qrSlider{width:160px;flex:0 1 160px}
+#pageQuote .q-dt-cfg{gap:5px;font-size:11px}
+#pageQuote .q-dt-cfg input[type=number]{width:38px;padding:0 3px}
+#pageQuote .q-dt-cfg .btn{padding:0 6px}
+.qp-left{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.qp-left .qp-chart{flex:1;min-height:80px}
+.qp-left .qp-dt{max-height:45%;overflow:auto;flex-shrink:0}

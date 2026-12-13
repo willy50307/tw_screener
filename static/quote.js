@@ -138,12 +138,12 @@ function qBoardInit(){
   qBoardTick();
 }
 // 版面仿群益新超級贏家「商品盤勢」：左邊走勢圖＋量，右邊統計表、內外盤比例、五檔、即時明細
+// 當沖神器那塊放在左邊走勢圖上面（2026-12-14）：右邊整個高度給統計、五檔、逐筆明細，明細才不會被擠掉
 function qPaneHTML(i, code, ro){
   return `<div class="qp" id="qp${i}">
     <div class="qp-head"><input id="qbIn${i}" value="${code || ""}" placeholder="代號" ${ro ? "readonly" : ""}><span class="qp-name" id="qpName${i}"></span>
       <span class="qp-px" id="qpPx${i}"></span>${qKBtnHTML(i)}</div>
-    ${i < Q_N ? `<div class="qp-dt" id="qpDt${i}"></div>` : ""}
-    <div class="qp-main"><div class="qp-chart" id="qpChart${i}"></div>
+    <div class="qp-main">${i < Q_N ? `<div class="qp-left"><div class="qp-dt" id="qpDt${i}"></div><div class="qp-chart" id="qpChart${i}"></div></div>` : `<div class="qp-chart" id="qpChart${i}"></div>`}
       <div class="qp-side"><table class="qp-st" id="qpSt${i}"></table><div class="qp-io" id="qpIo${i}"></div>
         <table class="qp-b5" id="qpB5${i}"></table><div class="qp-ticks" id="qpTk${i}"></div></div></div></div>`;
 }
@@ -189,7 +189,9 @@ function qPaneDraw(i, p){
   }
   const st = p.st || {}, q = p.q || {};
   const ref = p.ref || st.open || null, z = st.last ?? q.z;
-  const c = v => qCls(v, ref), sgn = v => v == null ? "–" : (v > 0 ? "▲" : v < 0 ? "▼" : "") + Math.abs(v).toFixed(2);
+  // 跌停／漲停鎖住時群益的五檔、明細會給「市價」（數字是 -21474836.47 這種）：顯示成「市價」
+  const px = v => !v ? "" : v < 0 || v > 1e7 ? "市價" : qNum(v);
+  const c = v => v < 0 || v > 1e7 ? "" : qCls(v, ref), sgn = v => v == null ? "–" : (v > 0 ? "▲" : v < 0 ? "▼" : "") + Math.abs(v).toFixed(2);
   $("qpName" + i).textContent = `${p.name || ""}(${p.code})`;
   $("qpPx" + i).innerHTML = z == null ? `<span class="k">等待資料…</span>` :
     `<b class="${c(z)}">${qNum(z)}</b> <b class="${c(z)}">${sgn(ref ? z - ref : null)}</b> <b class="${c(z)}">${qPct(z, ref)}</b> <b class="vol">${qNum(st.total ?? q.v)}張</b>`;
@@ -216,15 +218,15 @@ function qPaneDraw(i, p){
     const sb = b5.bid.reduce((a, x) => a + x[1], 0), sa = b5.ask.reduce((a, x) => a + x[1], 0);
     $("qpB5" + i).innerHTML = `<tr><th>(${sb})</th><th></th><th>買進</th><th>賣出</th><th></th><th>(${sa})</th></tr>` +
       b5.bid.map((bd, k) => { const ak = b5.ask[k];
-        return `<tr><td>${bd[1] || ""}</td><td class="bb"><span style="width:${bd[1] / mx * 100}%"></span></td><td class="${c(bd[0])}">${bd[0] ? qNum(bd[0]) : ""}</td>
-          <td class="${c(ak[0])}">${ak[0] ? qNum(ak[0]) : ""}</td><td class="ab"><span style="width:${ak[1] / mx * 100}%"></span></td><td>${ak[1] || ""}</td></tr>`; }).join("");
+        return `<tr><td>${bd[1] || ""}</td><td class="bb"><span style="width:${bd[1] / mx * 100}%"></span></td><td class="${c(bd[0])}">${px(bd[0])}</td>
+          <td class="${c(ak[0])}">${px(ak[0])}</td><td class="ab"><span style="width:${ak[1] / mx * 100}%"></span></td><td>${ak[1] || ""}</td></tr>`; }).join("");
   } else $("qpB5" + i).innerHTML = `<tr><td class="k">五檔等待中…</td></tr>`;
   // 即時明細：時間、買進、賣出、成交、單量、總量（最新在最下面，跟超級贏家一樣）
   // 內外盤：成交在賣價（或更高）= 外盤（買方主動，紅），成交在買價（或更低）= 內盤（賣方主動，綠）
   const side = t => t[4] > 0 && t[1] >= t[4] ? ["外", "io-o"] : t[3] > 0 && t[1] <= t[3] ? ["內", "io-i"] : ["", ""];
   const tkHTML = `<table><tr><th>時間</th><th>買進</th><th>賣出</th><th>成交</th><th>單量</th><th>總量</th></tr>` +
     p.ticks.slice(-Q_TK).map(t => { const sc = side(t)[1];
-      return `<tr><td>${qHM(t[0], true)}</td><td class="${c(t[3])}">${t[3] ? qNum(t[3]) : ""}</td><td class="${c(t[4])}">${t[4] ? qNum(t[4]) : ""}</td>
+      return `<tr><td>${qHM(t[0], true)}</td><td class="${c(t[3])}">${px(t[3])}</td><td class="${c(t[4])}">${px(t[4])}</td>
       <td class="${c(t[1])}">${qNum(t[1])}</td><td class="${sc || "yel"}">${t[2]}</td><td>${t[6] ?? ""}</td></tr>`; }).join("") + `</table>`;
   // 原本就在最下面才自動捲到最新；往上捲在看舊的明細時不要被拉回去
   const tk = $("qpTk" + i), atEnd = tk.dataset.code !== p.code || tk.scrollHeight - tk.scrollTop - tk.clientHeight < 24;
