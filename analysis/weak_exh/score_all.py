@@ -29,15 +29,17 @@ def oc(s, key, t):
         D = SIDE[s][key]; o = D.outcome(t); rr = D.ref / 100; R = RLr[s]
         h = R[(R.key == key) & (abs(R.t1 - t) <= 300) & (abs(R.p1 - o["p"]) <= 0.6 * rr)]
         g = R[(R.key == key) & (R.t0 <= t) & (R.t1 + 300 >= t)]
-        o.update(rid=h.index[0] if len(h) else -1, gap=(g.p1.iloc[0] - o["p"]) / rr if len(g) else np.nan, part=part(key))
+        H = D.hw.max(); tH = D.ts[int(np.argmax(D.hw))]
+        o.update(dtop=bool(abs(tH - t) <= 300 and H - o["p"] <= 0.6 * rr), rid=h.index[0] if len(h) else -1, gap=(g.p1.iloc[0] - o["p"]) / rr if len(g) else np.nan, part=part(key))
         OC[(s, key, t)] = o
     return OC[(s, key, t)]
 def stats(s, ts):
-    df = pd.DataFrame([oc(s, k, t) for k, t in ts]) if ts else pd.DataFrame(columns=["part", "rid"])
+    df = pd.DataFrame([dict(oc(s, k, t), key=k) for k, t in ts]) if ts else pd.DataFrame(columns=["part", "rid", "dtop", "key"])
     d = {}
     for p in ("前段", "後段", "12/14", "全"):
         x = df if p == "全" else df[df.part == p]; nr = len(RLr[s]) if p == "全" else (RLr[s].part == p).sum()
         d[p] = dict(n=len(x), 每天=len(x) / ND[p], 準=(x.rid >= 0).mean() if len(x) else np.nan, 抓到=x[x.rid >= 0].rid.nunique() / nr if len(x) else 0,
+                    日頂=x.dtop.mean() if len(x) else np.nan, 抓日頂=x[x.dtop == True].key.nunique() / ND[p] if len(x) else 0,
                     再創=x.cont.mean() if len(x) else np.nan, 勝=(x.win == 1).mean() if len(x) else np.nan, r15=x.r15.mean() if len(x) else np.nan,
                     不動=x.stall.mean() if len(x) else np.nan, 離頂=x.gap.median() if len(x) else np.nan)
     return d

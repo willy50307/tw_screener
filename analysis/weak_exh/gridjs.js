@@ -11,7 +11,7 @@ const BASE = {bal: {seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp:
               xg: {seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}}};
 const SL = Object.fromEntries(Object.entries(day).map(([k, v]) => [k, X.dtSlots(v.ticks)]));
 for (const [id, c] of Object.entries(cfgs)) {
-  X.DT_MODES["g_" + id] = {name: id, ...BASE[c.base], tier: {w: 45, a: 2, b: 2, e: 1, W: 10}, push: c.push};
+  X.DT_MODES["g_" + id] = {name: id, ...BASE[c.base], tier: {w: 45, a: 2, b: 2, e: 1, W: 10}, ...(c.sig ? {sig: c.sig} : {push: c.push})};
   const ev = [];
   for (const [key, v] of Object.entries(day)) {
     const slots = SL[key], now = slots[slots.length - 1][0] + 10;

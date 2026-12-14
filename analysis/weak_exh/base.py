@@ -53,7 +53,7 @@ class Day:
     def price_at(s, t):
         j = np.searchsorted(s.ts, t, side="right") - 1; return s.px[max(j, 0)], j
     def outcome(s, t, p=None):
-        p0, j = s.price_at(t)
+        p0, j = s.price_at(t); j = max(j, 0)
         p = p0
         r = s.ref / 100
         j15 = np.searchsorted(s.ts, t + 900, side="right"); j10 = np.searchsorted(s.ts, t + 600, side="right"); j30 = np.searchsorted(s.ts, t + 1800, side="right")

@@ -11,13 +11,14 @@ def oc(key, t):
         D = DAYS[key]; o = D.outcome(t); rr = D.ref / 100
         h = RLr[(RLr.key == key) & (abs(RLr.t1 - t) <= 300) & (abs(RLr.p1 - o["p"]) <= 0.6 * rr)]
         g = RLr[(RLr.key == key) & (RLr.t0 <= t) & (RLr.t1 + 300 >= t)]
-        o.update(rid=h.index[0] if len(h) else -1, gap=(g.p1.iloc[0] - o["p"]) / rr if len(g) else np.nan, part=part(key))
+        H = D.hw.max(); tH = D.ts[int(np.argmax(D.hw))]
+        o.update(dtop=bool(abs(tH - t) <= 300 and H - o["p"] <= 0.6 * rr), rid=h.index[0] if len(h) else -1, gap=(g.p1.iloc[0] - o["p"]) / rr if len(g) else np.nan, part=part(key))
         OC[(key, t)] = o
     return OC[(key, t)]
 def score_events(ev):
     rows = []
     for kind in ("exh", "weak"):
-        E = [oc(k, t) for k, kd, t, *_ in ev if kd == kind]
+        E = [dict(oc(k, t), key=k) for k, kd, t, *_ in ev if kd == kind]
         df = pd.DataFrame(E) if E else pd.DataFrame(columns=["part"])
         d = {}
         for p in ("前段", "後段", "12/14", "全"):
@@ -25,7 +26,8 @@ def score_events(ev):
             nd = sum(ND.values()) if p == "全" else ND[p]; nr = len(RLr) if p == "全" else NR[p]
             pre = ("竭" if kind == "exh" else "弱") + p
             d.update({pre + "n": len(x), pre + "每天": len(x) / nd, pre + "頂": (x.rid >= 0).mean() if len(x) else np.nan,
-                      pre + "抓到": x[x.rid >= 0].rid.nunique() / nr if len(x) else 0, pre + "再創高": x.cont.mean() if len(x) else np.nan,
+                      pre + "抓到": x[x.rid >= 0].rid.nunique() / nr if len(x) else 0,
+                      pre + "日頂": x.dtop.mean() if len(x) else np.nan, pre + "抓日頂": x[x.dtop].key.nunique() / nd if len(x) else 0, pre + "再創高": x.cont.mean() if len(x) else np.nan,
                       pre + "勝": (x.win == 1).mean() if len(x) else np.nan, pre + "r15": x.r15.mean() if len(x) else np.nan,
                       pre + "漲不動": x.stall.mean() if len(x) else np.nan, pre + "離頂": x.gap.median() if len(x) else np.nan})
         rows.append(d)
