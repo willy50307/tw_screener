@@ -46,11 +46,11 @@ const DT_MODES = {
   conf:   {name: "量縮確認", seg: 50, bar: "conf", tip: "看1分K：45分鐘內波段≥3%、高點（低點）之後5分鐘以上沒再創高（新低），這段時間每分鐘量不到波段平均的一半、價格還在高（低）點1.5%內 = 推不動／跌不動。比較晚亮，但比較少假訊號"},
   // 12/14 第三批（willy：第一次跳先當休息／轉弱，有量價背離確認才算竭盡，避免盤中洗盤就去空）
   balt:   {name: "平衡・分級", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           tip: "平衡模式的燈分三級：灰「休息」= 只有平衡的燈；黃「轉弱」= 波段已推≥2%、推了≥2段；紅綠「竭盡」= 平衡的燈和量價背離（5分K費力沒結果）在10分鐘內都出現，在晚亮的那一刻跳。回推（買盤）：竭盡之後15分鐘內再創高0.5%的只有15~24%（休息是35~44%），先跌1%勝率47~50%"},
+           tip: "平衡模式的燈分兩級：黃「轉弱」= 平衡的燈，且波段已推≥2%、推了≥2段；紅綠「竭盡」= 平衡的燈（不論有沒有到轉弱）和量價背離（5分K費力沒結果）在10分鐘內都出現，在晚亮的那一刻跳。只有平衡的燈、沒到轉弱的不顯示。回推（買盤）：竭盡之後15分鐘內再創高0.5%的只有15~24%（沒升成竭盡的基本燈是35~44%），先跌1%勝率47~50%"},
   strictt:{name: "嚴格・分級", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           tip: "嚴格模式的燈分三級（休息／轉弱／竭盡，規則同平衡・分級）。竭盡很少（每檔每天約0.2~0.4次），回推買盤竭盡勝率52~69%、之後再創高只有14~15%"},
+           tip: "嚴格模式的燈分兩級（轉弱／竭盡，規則同平衡・分級）。竭盡很少（每檔每天約0.2~0.4次），回推買盤竭盡勝率52~69%、之後再創高只有14~15%"},
   xgt:    {name: "小哥式・分級", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           tip: "小哥式的燈分三級（休息／轉弱／竭盡，規則同平衡・分級）。回推買盤竭盡之後再創高 14~19%（休息 28~43%）"},
+           tip: "小哥式的燈分兩級（轉弱／竭盡，規則同平衡・分級）。回推買盤竭盡之後再創高 14~19%（沒升成竭盡的基本燈 28~43%）"},
 };
 // 量價背離、量縮確認的參數（回推結果，見 analysis/exhaust_lamp/effort.py、confirm.py）
 const DT_EFF = {o: {A: 2, P: 1, V: 1.0, RR: 0.5, LB: 12}, i: {A: 2, P: 2, V: 1.0, RR: 0.5, LB: 12}};
@@ -170,6 +170,8 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
   }
   if (run) { dtFin(run); last[run.side] = run; run.pend = pend.reduce((a, y) => a + y[3], 0); }
   if (MX && MX.tier && opt.lamp && refP) dtTier(ev, dtEffort(dtMinBars(slots, now), refP, DT_EFF).filter(e => e.kind === "exh"), MX.tier.W * 60, M.name);
+  // 12/14 willy：分級模式取消「休息」這一級，只留轉弱、竭盡。休息燈內部照算（配量價背離升成竭盡要用，竭盡時間不變），只是不顯示
+  if (MX && MX.tier) for (let j = ev.length - 1; j >= 0; j--) if (ev[j].kind === "rest") ev.splice(j, 1);
   if (M.bar && opt.lamp && refP) {   // 看 K 棒的模式：竭盡事件另外算
     const mb = dtMinBars(slots, now);
     ev.push(...(M.bar === "eff" ? dtEffort(mb, refP, DT_EFF) : dtConfirm(mb, refP, DT_CONF)));
@@ -370,7 +372,7 @@ const dtEvTxt = (e, nm) => {
   if (e.kind === "big") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "連外中有內盤大單" : "連內中有外盤大單"} ${dtV(e.q)} 張（這段每格平均 ${dtV(e.per)} 張）：${side} ${e.n} 次 @${qNum(e.p)}`;
   if (e.kind === "stall") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "漲不動" : "跌不動"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，${e.k} 格沒${e.side === "o" ? "過高" : "破低"} ${qNum(e.ext)} @${qNum(e.p)}`;
   if (e.kind === "rest" || e.kind === "weak") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤" : "賣盤"}${e.kind === "rest" ? "休息" : "轉弱"}［${e.mode}］：${e.side === "o" ? "連外" : "連內"} ${e.n} 次 ${dtV(e.vol)} 張（推幅 ${e.mv.toFixed(1)}%），反向 ${dtV(e.fv)} 張${e.leg != null ? `，波段 ${e.leg.toFixed(1)}%、第 ${e.push} 段` : ""} @${qNum(e.p)}`;
-  if (e.tierX) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}］：${e.b.kind === "weak" ? "轉弱" : "休息"}燈 ${qHM(e.b.t, true)} ＋ 量價背離 ${qHM(e.f.t, true)}（5分K量是推升K的 ${e.f.vr.toFixed(1)} 倍，${e.f.chg > 0.05 ? (e.side === "o" ? "只漲 " : "只跌 ") + e.f.chg.toFixed(1) + "%" : e.side === "o" ? "沒再漲" : "沒再跌"}），波段 ${e.f.leg.toFixed(1)}% @${qNum(e.p)}`;
+  if (e.tierX) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}］：${e.b.kind === "weak" ? "轉弱燈" : "連次燈"} ${qHM(e.b.t, true)} ＋ 量價背離 ${qHM(e.f.t, true)}（5分K量是推升K的 ${e.f.vr.toFixed(1)} 倍，${e.f.chg > 0.05 ? (e.side === "o" ? "只漲 " : "只跌 ") + e.f.chg.toFixed(1) + "%" : e.side === "o" ? "沒再漲" : "沒再跌"}），波段 ${e.f.leg.toFixed(1)}% @${qNum(e.p)}`;
   if (e.kind === "warn5") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤轉弱警告" : "賣盤轉弱警告"}：推了 ${e.n} 根之後第一根${e.side === "o" ? "黑" : "紅"}K（量是推升K的 ${e.vr.toFixed(1)} 倍） @${qNum(e.p)}`;
   if (e.bar === "eff") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［量價背離］：這根5分K量 ${dtV(e.vol)} 張＝推升K的 ${e.vr.toFixed(1)} 倍，${e.chg > 0.05 ? `${e.side === "o" ? "漲" : "跌"}幅只有 ${e.chg.toFixed(1)}%` : `沒再${e.side === "o" ? "漲" : "跌"}（收${e.side === "o" ? "黑" : "紅"} ${Math.abs(e.chg).toFixed(1)}%）`}（推升K平均 ${e.pc.toFixed(1)}%），波段 ${e.leg.toFixed(1)}% @${qNum(e.p)}`;
   if (e.bar === "conf") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "推不動" : "跌不動"}［量縮確認］：波段 ${e.leg.toFixed(1)}%，${qNum(e.ext)} 之後 ${e.dm} 分鐘沒${e.side === "o" ? "過高" : "破低"}、量只有波段的 ${(e.vr * 100).toFixed(0)}% @${qNum(e.p)}`;
