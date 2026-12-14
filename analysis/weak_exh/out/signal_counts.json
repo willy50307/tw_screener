@@ -1,0 +1,309 @@
+{
+ "now": {
+  "name": "現行",
+  "days": 99,
+  "o:big": 17,
+  "o:lit": 153,
+  "o:stall": 149,
+  "o:exh": 140,
+  "i:lit": 116,
+  "i:exh": 102,
+  "i:big": 44,
+  "i:stall": 121
+ },
+ "bal": {
+  "name": "平衡",
+  "days": 99,
+  "o:exh": 1382,
+  "o:stall": 729,
+  "i:exh": 1237,
+  "i:stall": 574,
+  "o:big": 20,
+  "muted": 878,
+  "i:big": 44
+ },
+ "strict": {
+  "name": "嚴格",
+  "days": 99,
+  "o:exh": 206,
+  "i:exh": 506,
+  "i:stall": 68,
+  "o:big": 3,
+  "o:stall": 32,
+  "muted": 109,
+  "i:big": 12
+ },
+ "xg": {
+  "name": "小哥式",
+  "days": 99,
+  "o:exh": 995,
+  "i:exh": 1380,
+  "o:stall": 314,
+  "i:stall": 487,
+  "o:big": 6,
+  "muted": 732,
+  "i:big": 15
+ },
+ "bals": {
+  "name": "平衡・強",
+  "days": 99,
+  "o:exh": 149,
+  "i:exh": 267,
+  "muted": 19
+ },
+ "xgs": {
+  "name": "小哥式・強",
+  "days": 99,
+  "o:exh": 132,
+  "i:exh": 273,
+  "muted": 16
+ },
+ "eff": {
+  "name": "量價背離",
+  "days": 99,
+  "o:exh": 78,
+  "o:warn5": 140,
+  "i:warn5": 212,
+  "i:exh": 159
+ },
+ "conf": {
+  "name": "量縮確認",
+  "days": 99,
+  "o:exh": 71,
+  "i:exh": 59
+ },
+ "balt": {
+  "name": "平衡・分級",
+  "days": 99,
+  "o:weak": 130,
+  "o:exh": 67,
+  "i:weak": 232,
+  "muted": 38,
+  "i:exh": 77
+ },
+ "strictt": {
+  "name": "嚴格・分級",
+  "days": 99,
+  "o:weak": 62,
+  "o:exh": 21,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 9
+ },
+ "xgt": {
+  "name": "小哥式・分級",
+  "days": 99,
+  "o:weak": 113,
+  "o:exh": 40,
+  "i:weak": 229,
+  "muted": 25,
+  "i:exh": 94
+ },
+ "balp": {
+  "name": "平衡・推比",
+  "days": 99,
+  "o:weak": 163,
+  "o:exh": 26,
+  "i:weak": 232,
+  "muted": 24,
+  "i:exh": 77
+ },
+ "balpw": {
+  "name": "平衡・推比寬",
+  "days": 99,
+  "o:weak": 101,
+  "o:exh": 88,
+  "i:weak": 232,
+  "muted": 24,
+  "i:exh": 77
+ },
+ "strictp": {
+  "name": "嚴格・推比",
+  "days": 99,
+  "o:exh": 48,
+  "o:weak": 45,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 9
+ },
+ "p01": {
+  "name": "推01 平衡・背離嚴選",
+  "days": 99,
+  "o:weak": 144,
+  "o:exh": 31,
+  "i:weak": 232,
+  "muted": 25,
+  "i:exh": 77
+ },
+ "p02": {
+  "name": "推02 平衡・評分前10%",
+  "days": 99,
+  "o:weak": 111,
+  "o:exh": 77,
+  "i:weak": 232,
+  "muted": 27,
+  "i:exh": 77
+ },
+ "p03": {
+  "name": "推03 嚴格・轉弱後確認",
+  "days": 99,
+  "o:weak": 71,
+  "o:exh": 66,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 13
+ },
+ "p04": {
+  "name": "推04 小哥式・減速",
+  "days": 99,
+  "o:weak": 119,
+  "i:weak": 229,
+  "muted": 23,
+  "i:exh": 94,
+  "o:exh": 38
+ },
+ "p05": {
+  "name": "推05 嚴格・背離或減速",
+  "days": 99,
+  "o:weak": 46,
+  "o:exh": 48,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 7
+ },
+ "p06": {
+  "name": "推06 嚴格・確認寬",
+  "days": 99,
+  "o:weak": 71,
+  "o:exh": 113,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 20
+ },
+ "p07": {
+  "name": "推07 平衡・評分前20%",
+  "days": 99,
+  "o:weak": 96,
+  "o:exh": 145,
+  "i:weak": 232,
+  "muted": 31,
+  "i:exh": 77
+ },
+ "p08": {
+  "name": "推08 平衡・評分＋雙頂減速",
+  "days": 99,
+  "o:weak": 95,
+  "o:exh": 160,
+  "i:weak": 232,
+  "muted": 32,
+  "i:exh": 77
+ },
+ "p09": {
+  "name": "推09 平衡・轉弱後確認",
+  "days": 99,
+  "o:weak": 149,
+  "o:exh": 133,
+  "i:weak": 232,
+  "muted": 41,
+  "i:exh": 77
+ },
+ "p10": {
+  "name": "推10 平衡・背離嚴選＋確認",
+  "days": 99,
+  "o:weak": 144,
+  "o:exh": 163,
+  "i:weak": 232,
+  "muted": 40,
+  "i:exh": 77
+ },
+ "p11": {
+  "name": "推11 平衡・背離減速雙頂",
+  "days": 99,
+  "o:weak": 124,
+  "o:exh": 119,
+  "i:weak": 232,
+  "muted": 28,
+  "i:exh": 77
+ },
+ "p12": {
+  "name": "推12 嚴格・背離",
+  "days": 99,
+  "o:weak": 36,
+  "o:exh": 65,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 7
+ },
+ "p13": {
+  "name": "推13 小哥式・轉弱後確認",
+  "days": 99,
+  "o:weak": 132,
+  "o:exh": 114,
+  "i:weak": 229,
+  "muted": 32,
+  "i:exh": 94
+ },
+ "p14": {
+  "name": "推14 平衡・評分後確認",
+  "days": 99,
+  "o:weak": 149,
+  "o:exh": 120,
+  "i:weak": 232,
+  "muted": 34,
+  "i:exh": 77
+ },
+ "p15": {
+  "name": "推15 平衡・評分＋確認",
+  "days": 99,
+  "o:weak": 111,
+  "o:exh": 186,
+  "i:weak": 232,
+  "muted": 39,
+  "i:exh": 77
+ },
+ "p16": {
+  "name": "推16 嚴格・背離＋確認",
+  "days": 99,
+  "o:weak": 36,
+  "o:exh": 134,
+  "i:weak": 153,
+  "i:exh": 45,
+  "muted": 16
+ },
+ "p17": {
+  "name": "推17 平衡・高潮",
+  "days": 99,
+  "o:weak": 113,
+  "i:weak": 232,
+  "o:exh": 91,
+  "muted": 26,
+  "i:exh": 77
+ },
+ "p18": {
+  "name": "推18 小哥式・背離或減速",
+  "days": 99,
+  "o:weak": 85,
+  "o:exh": 123,
+  "i:weak": 229,
+  "muted": 25,
+  "i:exh": 94
+ },
+ "p19": {
+  "name": "推19 平衡・背離或高潮",
+  "days": 99,
+  "o:weak": 94,
+  "o:exh": 176,
+  "i:weak": 232,
+  "muted": 27,
+  "i:exh": 77
+ },
+ "p20": {
+  "name": "推20 平衡・背離高潮雙頂",
+  "days": 99,
+  "o:weak": 94,
+  "o:exh": 184,
+  "i:weak": 232,
+  "muted": 28,
+  "i:exh": 77
+ }
+}
