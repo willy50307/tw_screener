@@ -1078,3 +1078,6 @@ body.dt-modex .dt-brk, body.dt-modex label:has(#dtOrig), body.dt-modex .dt-nowcf
 .qp-left .qp-dt > .dt-row,.qp-left .qp-dt > .dt-ev{flex-shrink:0}
 .qp-left .qp-dt .dt-runwrap,#pageQuote .qp-left .dt-runwrap{flex:1 1 auto;min-height:30px;max-height:none}
 .dt-rest{color:#9aa0a6}
+/* 12/15 willy：五格上面的轉弱／竭盡提醒字放大一點（10→11px），高度跟著加一點，顯示的行數不變 */
+.dt-ev,#pageQuote .dt-ev{font-size:11px;max-height:56px}
+#pageQuote .dt-ev .dt-warn{font-size:11px}
