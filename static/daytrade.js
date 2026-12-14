@@ -29,6 +29,7 @@ const DT_SEC = 5;
 const DT_WAVE_N = 5;   // 連次至少這麼多才算一波（第幾波、量比上波用）
 const DT_DEF = {n: 10, m: 3, sound: true, on: true, lamp: false, minN: 3, brk: 50, win: 30, orig: false, bigQ: 50, bigX: 1, stall: 6, mode: "now"};   // brk/win = 反方向累積到最近 win 秒量的 brk% 才打斷   // lamp = 點燈／竭盡提醒（輔助，預設關）；minN = 下面紀錄只列連次 ≥ 幾的段
 // 竭盡模式：seg = 切段的打斷 %（null = 用畫面上的原版／打斷設定）；o = 買盤竭盡（連外被打斷）、i = 賣盤竭盡（連內被打斷）的門檻
+const DT_SCORE_BAL = {"F": ["leg", "k", "effR", "volR", "newhi", "lastR", "mv", "vp", "str", "minute", "chg", "pb", "gapHi", "dayHi", "vwap", "speed", "tleg", "volX", "runR", "n"], "L": ["k", "effR", "volR", "lastR", "vp", "str", "speed", "volX", "n"], "fill": [3.1914893617021227, 4.0, 1.0, 1.0, 0.4098360655737666, 1.0, 1.107011070110701, 2.7275246427299, 1.153846153846154, 45.0, 0.6968641114982579, 1.3440860215053763, -0.4098360655737666, 1.7571884984025559, 0.48645720547401805, 0.5714285714285714, 18.5, 0.775, 0.375, 15.0], "mu": [3.9174953985391183, 1.293890543212773, 0.15304082252191378, -0.39430157016217227, 0.7877174099851924, 0.3438975767284536, 1.4270030316099904, 1.2261176216949319, 0.37312728245723786, 34.57606679035249, 0.9307773703230554, 1.5855804907791566, -0.4496064793229897, 2.5710962799464077, 0.520416049961243, -0.5707776168201688, 22.564471243042675, -0.23711316573245667, 0.40685691716266953, 2.787296167174796], "sd": [1.7240849683891444, 0.7815626543030801, 0.6443515655639275, 1.0700659958328, 1.0400647523263336, 0.7331479368762978, 0.8287469427387316, 1.306725957698211, 0.7604540062106093, 17.756276782814766, 4.631232190140331, 1.0862682719107073, 1.4678815635396727, 2.9717242962320833, 2.081035062205519, 0.6971884935778783, 15.214428992586935, 0.6125736217953536, 0.21431563735515827, 0.6208186445832771], "w": [0.08373989007327681, 0.22494417591688243, -0.12707368696971533, 0.3855514362747794, -0.19475904434468774, -0.08941992291446588, 0.21008355089247793, -0.03752538961058043, -0.05666936128952623, -0.180793996864427, -0.16702906414780683, 0.10749866745242168, -0.4280478837625906, 0.2675556232223467, 0.35663988510155215, 0.2542508529098068, -0.16052051506088266, -0.06333493462326352, -0.2434595338353577, 0.1376362284923043], "b": -1.312328563986842};   // 推比評分模式的 logistic 權重（analysis/weak_exh/fitjs.py）
 const DT_MODES = {
   now:    {name: "現行", seg: null, tip: "連次≥N 且 均量比≥M 點燈，亮著的段翻號 = 竭盡（原本的做法）"},
   bal:    {name: "平衡", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0},
@@ -58,14 +59,77 @@ const DT_MODES = {
   //   竭盡 = 核心（last 有設：而且這推推得沒比上一推遠）；轉弱 = 不是竭盡，但「平衡・強」那種強燈、或核心（第 ≥wk 推）
   //   買盤才用這套；賣盤照原本的分級模式（base）。同一種燈 5 分鐘內只跳一次。
   balp:   {name: "平衡・推比", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           push: {L: 2.5, K: 2, E: 0.7, V: 0.5, last: 1, wk: 2},
+           push: {exh: [{leg: [2.5], k: [2], effR: [null, 0.7], volR: [0.5], newhi: [0.0501], lastR: [null, 1]}], weak: {strong: true, any: [{leg: [2.5], k: [2], effR: [null, 0.7], volR: [0.5], newhi: [0.0501]}]}},
            tip: "買盤：一段拉升裡這一推跟前面推比。竭盡 = 波段≥2.5%、第≥2推、量是最大推的≥0.5倍但效率（推幅÷量）≤0.7倍、有創新高、而且推得沒比上一推遠（大單打下去拉得比上次少）；轉弱 = 其他效率變差的推、或平衡・強的燈。回推買盤竭盡在真頂附近 58~77%（平衡・分級竭盡 15~20%），之後15分再創高只 8~17%，每檔每天約0.3次。賣盤同平衡・分級"},
   balpw:  {name: "平衡・推比寬", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           push: {L: 2.5, K: 2, E: 0.7, V: 0.5, last: null, wk: null},
+           push: {exh: [{leg: [2.5], k: [2], effR: [null, 0.7], volR: [0.5], newhi: [0.0501]}], weak: {strong: true}},
            tip: "平衡・推比的寬鬆版：竭盡不看「有沒有比上一推推得遠」（較多、每檔每天約1次）；轉弱 = 平衡・強的燈但不是竭盡。回推買盤竭盡在真頂附近 43~50%、抓到真拉升頂約17%。賣盤同平衡・分級"},
   strictp:{name: "嚴格・推比", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
-           push: {L: 2, K: 3, E: 0.7, V: 0, last: null, wk: 2},
+           push: {exh: [{leg: [2], k: [3], effR: [null, 0.7], volR: [0], newhi: [0.0501]}], weak: {strong: true, any: [{leg: [2], k: [2], effR: [null, 0.7], volR: [0], newhi: [0.0501]}]}},
            tip: "嚴格模式切段，買盤：竭盡 = 波段≥2%、第≥3推、效率≤最大推的0.7倍、有創新高；轉弱 = 嚴格・分級的轉弱燈、或第2推就效率變差的。回推買盤竭盡在真頂附近 54~65%（嚴格・分級竭盡 14~29%），每檔每天約0.5次。賣盤同嚴格・分級"},
+  // 12/14 第五批：20 個推比模式（willy 要多一點模式自己篩）。回推 analysis/weak_exh/報告.md 第 6 節；燈號成績用同一套評分：
+  //   頂 = 在真拉升（漲≥2% 後跌≥1.5%）的頂 ±5 分、0.6% 內；抓到 = 242 段真拉升頂被抓到幾成；前段 ≤11/13、後段 11/16~12/11。賣盤同各自的分級模式
+  //   評分 = logistic（前段資料訓練），權重在 DT_SCORE_BAL
+  p01: {name: "推01 平衡・背離嚴選", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0], "newhi": [0.0501], "lastR": [null, 1]}]},
+         tip: "平衡 背離嚴選：波段≥2.5 效率≤0.7 這推≤上一推。竭盡在頂：前段 62%、後段 64%；抓到真拉升頂 8%；每檔每天 0.3 次；之後15分再創高 26%、先跌1%勝率 65%、離頂中位 0.24%。轉弱 = 平衡・強那種強燈（每檔每天 1.5 次）"},
+  p02: {name: "推02 平衡・評分前10%", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.405445172840743]}]},
+         tip: "平衡 評分前10%。竭盡在頂：前段 56%、後段 69%；抓到真拉升頂 17%；每檔每天 0.8 次；之後15分再創高 43%、先跌1%勝率 64%、離頂中位 0.35%。轉弱 = 平衡・強那種強燈（每檔每天 1.1 次）"},
+  p03: {name: "推03 嚴格・轉弱後確認", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": "weak", "hi": "arm", "D": 0.6, "T": 3, "W": 30}},
+         tip: "嚴格 確認：轉弱後回落0.6%。竭盡在頂：前段 54%、後段 74%；抓到真拉升頂 17%；每檔每天 0.7 次；之後15分再創高 36%、先跌1%勝率 59%、離頂中位 0.51%。轉弱 = 平衡・強那種強燈（每檔每天 0.7 次）"},
+  p04: {name: "推04 小哥式・減速", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [3], "k": [2], "lastR": [null, 0.7], "volR": [0.3], "newhi": [0.0501]}]},
+         tip: "小哥式 減速。竭盡在頂：前段 52%、後段 56%；抓到真拉升頂 9%；每檔每天 0.4 次；之後15分再創高 37%、先跌1%勝率 61%、離頂中位 0.35%。轉弱 = 平衡・強那種強燈（每檔每天 1.2 次）"},
+  p05: {name: "推05 嚴格・背離或減速", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0], "newhi": [0.0501]}, {"leg": [2.5], "k": [2], "lastR": [null, 0.5], "volR": [0], "newhi": [0.0501]}]},
+         tip: "嚴格 背離或減速。竭盡在頂：前段 50%、後段 59%；抓到真拉升頂 10%；每檔每天 0.5 次；之後15分再創高 42%、先跌1%勝率 60%、離頂中位 0.40%。轉弱 = 平衡・強那種強燈（每檔每天 0.5 次）"},
+  p06: {name: "推06 嚴格・確認寬", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": [{"leg": [2], "k": [2]}], "hi": "arm", "D": 0.6, "T": 3, "W": 20}},
+         tip: "嚴格 確認：波段≥2第≥2推後回落0.6%。竭盡在頂：前段 59%、後段 58%；抓到真拉升頂 27%；每檔每天 1.1 次；之後15分再創高 33%、先跌1%勝率 58%、離頂中位 0.50%。轉弱 = 平衡・強那種強燈（每檔每天 0.7 次）"},
+  p07: {name: "推07 平衡・評分前20%", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.3139695950743928]}]},
+         tip: "平衡 評分前20%。竭盡在頂：前段 55%、後段 59%；抓到真拉升頂 28%；每檔每天 1.5 次；之後15分再創高 40%、先跌1%勝率 62%、離頂中位 0.38%。轉弱 = 平衡・強那種強燈（每檔每天 1.0 次）"},
+  p08: {name: "推08 平衡・評分＋雙頂減速", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.3139695950743928]}, {"pb": [2], "mv": [1.5], "gapHi": [-0.05, 0.8], "leg": [2]}, {"leg": [2.5], "k": [2], "lastR": [null, 0.5], "volR": [0.3], "newhi": [0.0501]}]},
+         tip: "平衡 評分前20%／雙頂／減速。竭盡在頂：前段 55%、後段 58%；抓到真拉升頂 31%；每檔每天 1.6 次；之後15分再創高 38%、先跌1%勝率 63%、離頂中位 0.38%。轉弱 = 平衡・強那種強燈（每檔每天 1.0 次）"},
+  p09: {name: "推09 平衡・轉弱後確認", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30}},
+         tip: "平衡 確認：轉弱後回落0.5%。竭盡在頂：前段 51%、後段 59%；抓到真拉升頂 30%；每檔每天 1.3 次；之後15分再創高 36%、先跌1%勝率 57%、離頂中位 0.44%。轉弱 = 平衡・強那種強燈（每檔每天 1.5 次）"},
+  p10: {name: "推10 平衡・背離嚴選＋確認", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0], "newhi": [0.0501], "lastR": [null, 1]}, {"pb": [2], "mv": [1.5], "gapHi": [-0.05, 0.8], "leg": [2]}], "conf": {"arm": "weak", "hi": "arm", "D": 0.6, "T": 3, "W": 30}},
+         tip: "平衡 背離嚴選／雙頂＋轉弱後回落0.6%。竭盡在頂：前段 53%、後段 60%；抓到真拉升頂 36%；每檔每天 1.6 次；之後15分再創高 34%、先跌1%勝率 62%、離頂中位 0.47%。轉弱 = 平衡・強那種強燈（每檔每天 1.5 次）"},
+  p11: {name: "推11 平衡・背離減速雙頂", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0.5], "newhi": [0.0501]}, {"leg": [2.5], "k": [2], "lastR": [null, 0.5], "volR": [0.3], "newhi": [0.0501]}, {"pb": [2], "mv": [1.5], "gapHi": [-0.05, 0.8], "leg": [2]}]},
+         tip: "平衡 背離／減速／雙頂。竭盡在頂：前段 53%、後段 45%；抓到真拉升頂 22%；每檔每天 1.2 次；之後15分再創高 36%、先跌1%勝率 59%、離頂中位 0.38%。轉弱 = 平衡・強那種強燈（每檔每天 1.3 次）"},
+  p12: {name: "推12 嚴格・背離", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 1.0], "volR": [0.5], "newhi": [0.0501]}]},
+         tip: "嚴格 背離：波段≥2.5 效率≤1 量≥0.5。竭盡在頂：前段 49%、後段 57%；抓到真拉升頂 14%；每檔每天 0.7 次；之後15分再創高 42%、先跌1%勝率 55%、離頂中位 0.45%。轉弱 = 平衡・強那種強燈（每檔每天 0.4 次）"},
+  p13: {name: "推13 小哥式・轉弱後確認", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30}},
+         tip: "小哥式 確認：轉弱後回落0.5%。竭盡在頂：前段 49%、後段 63%；抓到真拉升頂 26%；每檔每天 1.2 次；之後15分再創高 34%、先跌1%勝率 60%、離頂中位 0.44%。轉弱 = 平衡・強那種強燈（每檔每天 1.3 次）"},
+  p14: {name: "推14 平衡・評分後確認", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "conf": {"arm": [{"leg": [2], "k": [2], "score": [0.27539622269587727]}], "hi": "arm", "D": 0.5, "T": 3, "W": 20}},
+         tip: "平衡 確認：評分前30%的燈後回落0.5%。竭盡在頂：前段 45%、後段 57%；抓到真拉升頂 25%；每檔每天 1.2 次；之後15分再創高 38%、先跌1%勝率 58%、離頂中位 0.45%。轉弱 = 平衡・強那種強燈（每檔每天 1.5 次）"},
+  p15: {name: "推15 平衡・評分＋確認", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.405445172840743]}], "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30}},
+         tip: "平衡 評分前10%＋轉弱後回落。竭盡在頂：前段 51%、後段 59%；抓到真拉升頂 38%；每檔每天 1.9 次；之後15分再創高 39%、先跌1%勝率 58%、離頂中位 0.44%。轉弱 = 平衡・強那種強燈（每檔每天 1.1 次）"},
+  p16: {name: "推16 嚴格・背離＋確認", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 1.0], "volR": [0.5], "newhi": [0.0501]}], "conf": {"arm": [{"leg": [2], "k": [2]}], "hi": "arm", "D": 0.6, "T": 3, "W": 20}},
+         tip: "嚴格 背離＋確認。竭盡在頂：前段 51%、後段 57%；抓到真拉升頂 29%；每檔每天 1.4 次；之後15分再創高 36%、先跌1%勝率 54%、離頂中位 0.50%。轉弱 = 平衡・強那種強燈（每檔每天 0.4 次）"},
+  p17: {name: "推17 平衡・高潮", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [3.5], "mv": [2], "big": [1]}]},
+         tip: "平衡 高潮：波段≥3.5 這推≥2%且最大推。竭盡在頂：前段 48%、後段 50%；抓到真拉升頂 16%；每檔每天 0.9 次；之後15分再創高 52%、先跌1%勝率 55%、離頂中位 0.51%。轉弱 = 平衡・強那種強燈（每檔每天 1.1 次）"},
+  p18: {name: "推18 小哥式・背離或減速", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [3], "k": [2], "effR": [null, 0.7], "volR": [0.5], "newhi": [0.0501]}, {"leg": [3], "k": [2], "lastR": [null, 0.5], "volR": [0.3], "newhi": [0.0501]}]},
+         tip: "小哥式 背離或減速。竭盡在頂：前段 44%、後段 53%；抓到真拉升頂 22%；每檔每天 1.2 次；之後15分再創高 45%、先跌1%勝率 59%、離頂中位 0.50%。轉弱 = 平衡・強那種強燈（每檔每天 0.9 次）"},
+  p19: {name: "推19 平衡・背離或高潮", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0.5], "newhi": [0.0501]}, {"leg": [3.5], "mv": [2], "big": [1]}]},
+         tip: "平衡 背離或高潮。竭盡在頂：前段 48%、後段 44%；抓到真拉升頂 31%；每檔每天 1.8 次；之後15分再創高 45%、先跌1%勝率 54%、離頂中位 0.51%。轉弱 = 平衡・強那種強燈（每檔每天 0.9 次）"},
+  p20: {name: "推20 平衡・背離高潮雙頂", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 0.7], "volR": [0.5], "newhi": [0.0501]}, {"leg": [3.5], "mv": [2], "big": [1]}, {"pb": [2], "mv": [1.5], "gapHi": [-0.05, 0.8], "leg": [2]}]},
+         tip: "平衡 背離／高潮／雙頂。竭盡在頂：前段 47%、後段 45%；抓到真拉升頂 33%；每檔每天 1.9 次；之後15分再創高 44%、先跌1%勝率 55%、離頂中位 0.51%。轉弱 = 平衡・強那種強燈（每檔每天 0.9 次）"},
 };
 // 量價背離、量縮確認的參數（回推結果，見 analysis/exhaust_lamp/effort.py、confirm.py）
 const DT_EFF = {o: {A: 2, P: 1, V: 1.0, RR: 0.5, LB: 12}, i: {A: 2, P: 2, V: 1.0, RR: 0.5, LB: 12}};
@@ -103,7 +167,9 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
   const quiet = !!(MX && (MX.strong || MX.bar || MX.tier));   // 12/14 第二批模式：只跳竭盡（和轉弱警告），不跳大單、漲不動／跌不動
   const W = Math.max(DT_SEC, opt.win || 30), B = MX ? MX.seg / 100 : opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
   let cum = 0, run = null, avg5 = null, pend = [], vOpen = null;
-  const hs = [], strongLast = {o: null, i: null}, pushLast = {};   // hs = 走完的格子 [秒, 最高, 最低]（強弱篩選用）
+  const hs = [], strongLast = {o: null, i: null}, pushLast = {};
+  const PX = MX && MX.push, cx = {cumV: 0, cumPV: 0, nS: 0, dayHi: -Infinity}, cf = {until: -1, H: null, tH: null, fired: false};   // 推比模式：均價線／今日高、確認型竭盡的狀態
+  let prevX = null;   // hs = 走完的格子 [秒, 最高, 最低]（強弱篩選用）
   const refP = ref || (slots.length ? slots[0][4] : 0);
   const cumEx = () => cum - (vOpen || 0);   // 今天到現在總量，扣開盤集合競價那格
   const mvOf = r => refP ? (r.side === "o" ? r.hh - r.p0 : r.p0 - r.ll) / refP * 100 : 0;   // 推幅 %
@@ -147,6 +213,10 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     if (vOpen == null) vOpen = s % 86400 <= 9 * 3600 + 5 ? v : 0;   // 開盤集合競價那格
     cum += v;
     if (MX && (MX.strong || MX.tier)) hs.push([s, hw ?? p, lw ?? p]);
+    if (PX) {
+      if (prevX && PX.conf && opt.lamp) dtConfStep(prevX, hs, cf, PX, refP, ev, pushLast, M.name);   // 上一格走完：確認型竭盡
+      cx.cumV += v; cx.cumPV += v * p; cx.nS++; cx.dayHi = Math.max(cx.dayHi, hw ?? p); prevX = [s, p, hw ?? p, lw ?? p];
+    }
     const side = o > i ? "o" : i > o ? "i" : null, x = [s, o, i, v, p, avg5, bo || 0, bi || 0, hw ?? p, lw ?? p];
     if (!side) { if (run) add(run, x, false); continue; }
     if (!run) { run = mk(side, s, p); add(run, x, true); continue; }
@@ -168,11 +238,15 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
           if (strong) strongLast[run.side] = x[4];
           if (MX.strong) emit = strong;
         }
-        if (MX.push && run.side === "o") {   // 推比模式（買盤）：這一推跟前面推比，決定竭盡／轉弱
-          const c = MX.push, f = dtPush(hs, runs, run, x[0], refP, mv), core = K => f.leg >= c.L && f.k >= K && f.effR <= c.E && f.volR >= c.V && f.newhi > 0.05;
-          const exh = core(c.K) && (c.last == null || f.lastR <= c.last), kd = exh ? "exh" : (strong || (c.wk != null && core(c.wk))) ? "weak" : null;
-          if (kd && !(pushLast[kd] != null && x[0] - pushLast[kd] <= 300)) {
-            pushLast[kd] = x[0];
+        if (PX && run.side === "o") {   // 推比模式（買盤）：這一推跟前面推比，決定竭盡／轉弱（條件見 DT_MODES 上面的說明）
+          const f = dtPush(hs, runs, run, x[0], refP, mv, {...cx, vp, ps, n: run.n, p: x[4], strong: strong ? 1 : 0});
+          if (PX.score) f.score = dtScore(f, PX.score);
+          const exh = dtAny(f, PX.exh), arm = PX.conf && (PX.conf.arm === "weak" ? null : dtAny(f, PX.conf.arm));
+          const kd = exh ? "exh" : (PX.weak.strong && strong) || dtAny(f, PX.weak.any) ? "weak" : null;
+          if (PX.conf && (arm || (PX.conf.arm === "weak" && kd === "weak") || kd === "exh")) dtConfArm(cf, hs, x[0], PX.conf, refP);
+          const pl = pushLast[kd], dd = PX.dd ?? 300;   // 同一種燈 dd 秒內只跳一次；reHi：比上一顆同種燈再高 reHi% 就可以再跳
+          if (kd && !(pl != null && x[0] - pl.t <= dd && !(PX.reHi != null && x[4] >= pl.p * (1 + PX.reHi / 100)))) {
+            pushLast[kd] = {t: x[0], p: x[4]};
             ev.push({kind: kd, pushX: f, leg: f.leg, push: f.k, t: x[0], side: run.side, n: run.n, vol: run.vol, p: x[4], from: run.start, fv: pv, str: ps, mv, vp, mode: M.name});
           }
         } else if (emit) ev.push({kind: MX.tier ? (strong ? "weak" : "rest") : "exh", leg: sg && sg.leg, push: sg && sg.push,t: x[0], side: run.side, n: run.n, vol: run.vol, p: x[4], from: run.start, fv: pv, str: ps, mv, vp, mode: M.name, again: run.exhN > 1});
@@ -190,10 +264,12 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
       pend = [];
     }
   }
+  if (PX && prevX && PX.conf && opt.lamp) dtConfStep(prevX, hs, cf, PX, refP, ev, pushLast, M.name);
   if (run) { dtFin(run); last[run.side] = run; run.pend = pend.reduce((a, y) => a + y[3], 0); }
   if (MX && MX.tier && opt.lamp && refP) dtTier(ev, dtEffort(dtMinBars(slots, now), refP, DT_EFF).filter(e => e.kind === "exh"), MX.tier.W * 60, M.name, MX.push ? ["i"] : ["o", "i"]);   // 推比模式：買盤不走量價背離配對
   // 12/14 willy：分級模式取消「休息」這一級，只留轉弱、竭盡。休息燈內部照算（配量價背離升成竭盡要用，竭盡時間不變），只是不顯示
   if (MX && MX.tier) for (let j = ev.length - 1; j >= 0; j--) if (ev[j].kind === "rest") ev.splice(j, 1);
+  if (MX && opt.lamp && opt.xgate && opt.xgate !== "none") dtGate(ev, slots, now, opt.xgate, refP);
   if (M.bar && opt.lamp && refP) {   // 看 K 棒的模式：竭盡事件另外算
     const mb = dtMinBars(slots, now);
     ev.push(...(M.bar === "eff" ? dtEffort(mb, refP, DT_EFF) : dtConfirm(mb, refP, DT_CONF)));
@@ -219,20 +295,88 @@ function dtTier(ev, effs, W, name, sides = ["o", "i"]){
   for (let j = ev.length - 1; j >= 0; j--) if (drop.has(ev[j])) ev.splice(j, 1);
   ev.push(...add); ev.sort((a, b) => a.t - b.t);
 }
+// 12/14 willy：買賣燈不要一直交叉（回推 analysis/weak_exh/gate*.py）。被擋的燈不刪，標 muted：灰字記一筆、不叫不閃
+//   h2／h3 = 換邊門檻：上一顆（沒被擋的）是買盤燈，要從那之後的最高跌 ≥2%（3%）才放賣盤燈；反過來同理
+//   open = 順勢：價在開盤價之上擋賣盤燈、之下擋買盤燈；openh2 = 兩個都用
+const DT_XGATE = {none: "不過濾", h2: "換邊門檻2%", h3: "換邊門檻3%", open: "順勢(開盤價)", openh2: "順勢＋換邊2%"};
+function dtGate(ev, slots, now, g, refP){
+  const L = ev.filter(e => (e.kind === "weak" || e.kind === "exh") && (e.side === "o" || e.side === "i")).sort((a, b) => a.t - b.t);
+  if (!L.length || !slots.length) return;
+  const open = slots[0][4], X = g === "h3" ? 3 : g === "h2" || g === "openh2" ? 2 : null, useOpen = g === "open" || g === "openh2";
+  let j = 0, hi = -Infinity, lo = Infinity, lastSide = null;
+  const ref = refP || slots[0][4];
+  for (const e of L) {
+    while (j < slots.length && slots[j][0] <= e.t) { hi = Math.max(hi, slots[j][7] ?? slots[j][4]); lo = Math.min(lo, slots[j][8] ?? slots[j][4]); j++; }
+    const p = e.p; let why = null;
+    if (useOpen && ((e.side === "i" && p > open) || (e.side === "o" && p < open))) why = e.side === "i" ? "開盤價之上" : "開盤價之下";
+    if (!why && X != null && lastSide && e.side !== lastSide) {
+      const moved = e.side === "i" ? (hi - p) / ref * 100 : (p - lo) / ref * 100;
+      if (moved < X) why = `換邊不到${X}%`;
+    }
+    if (why) { e.muted = why; continue; }
+    lastSide = e.side; hi = p; lo = p;   // 從這顆燈起重新量
+  }
+}
 // 推比（買盤）：波段 = 過去 45 分最低點起（同 dtStrong）；前面的推 = 波段起點之後開始、已經結束的連外段，推幅 ≥0.3%
 // 回傳 leg 波段%、k 第幾推、effR 效率比、volR 量比（對最大推）、lastR 推幅比（對上一推）、newhi 這推比之前波段最高多推幾%
-function dtPush(hs, runs, run, t, ref, mv){
+function dtPush(hs, runs, run, t, ref, mv, cx){
   let j0 = hs.length; while (j0 > 0 && hs[j0 - 1][0] >= t - 45 * 60) j0--;
   let a = j0; for (let j = j0; j < hs.length; j++) if (hs[j][2] < hs[a][2]) a = j;
   const low = hs[a][2], tLow = hs[a][0];
-  let hh = -Infinity, pre = low; for (let j = a; j < hs.length; j++) { hh = Math.max(hh, hs[j][1]); if (hs[j][0] < run.start) pre = Math.max(pre, hs[j][1]); }
+  let hh = -Infinity, pre = low, ipre = a, hrun = -Infinity;
+  for (let j = a; j < hs.length; j++) { hh = Math.max(hh, hs[j][1]); if (hs[j][0] < run.start) { if (hs[j][1] > pre) { pre = hs[j][1]; ipre = j; } } else hrun = Math.max(hrun, hs[j][1]); }
+  let lpb = pre; for (let j = ipre; j < hs.length && hs[j][0] <= run.start; j++) lpb = Math.min(lpb, hs[j][2]);
+  if (ipre === a && !(hs[a][0] < run.start)) lpb = low;
   const P = runs.filter(r => r.side === "o" && r.start >= tLow - DT_SEC && r.t < run.start).map(r => ({mv: (r.hh - r.p0) / ref * 100, vol: r.vol})).filter(r => r.mv >= 0.3);
-  const f = {leg: (hh - low) / ref * 100, k: P.length + 1, newhi: (hh - pre) / ref * 100, effR: Infinity, volR: 0, lastR: Infinity};
+  const f = {leg: (hh - low) / ref * 100, k: P.length + 1, newhi: (hh - pre) / ref * 100, effR: Infinity, volR: 0, lastR: Infinity, mv, big: 1};
+  if (cx) {   // 其他特徵：回檔深度、離前高、離今日高、離均價線、推升速度、波段幾分鐘、這推每格量 ÷ 今天每格平均量、這推占波段比例、開盤後幾分、漲幅
+    const vw = cx.cumV > 0 ? cx.cumPV / cx.cumV : cx.p;
+    Object.assign(f, {pb: (pre - lpb) / ref * 100, gapHi: (pre - hrun) / ref * 100, dayHi: (cx.dayHi - hrun) / ref * 100, vwap: (cx.p - vw) / ref * 100,
+      speed: mv / Math.max((t - run.start) / 60, 0.5), tleg: (t - tLow) / 60, volX: (run.vol / Math.max(cx.n, 1)) / Math.max(cx.cumV / Math.max(cx.nS, 1), 1e-9),
+      runR: mv / Math.max(f.leg, 0.1), minute: (t % 86400 - 9 * 3600) / 60, chg: (cx.p - ref) / ref * 100, vp: cx.vp, str: cx.ps, n: cx.n, strong: cx.strong});
+  }
   if (P.length) {
     const big = P.reduce((m, r) => r.mv > m.mv ? r : m), last = P[P.length - 1];
-    Object.assign(f, {effR: (mv / run.vol) / (big.mv / big.vol), volR: run.vol / big.vol, lastR: mv / last.mv, bigMv: big.mv, lastMv: last.mv});
+    Object.assign(f, {effR: (mv / run.vol) / (big.mv / big.vol), volR: run.vol / big.vol, lastR: mv / last.mv, bigMv: big.mv, lastMv: last.mv, big: mv >= big.mv ? 1 : 0});
   }
   return f;
+}
+// 條件：clauses = [{特徵: [下限, 上限]}, ...]，任一條全部符合就算（下限/上限 null = 不限）
+function dtAny(f, clauses){
+  if (!clauses) return false;
+  return clauses.some(c => Object.entries(c).every(([k, [lo, hi]]) => { const v = f[k]; return v != null && !Number.isNaN(v) && (lo == null || v >= lo) && (hi == null || v <= hi); }));
+}
+// 評分：logistic（前段資料訓練），特徵先取 log（L 裡的）、標準化，回傳 0~1
+function dtScore(f, S){
+  let z = S.b;
+  S.F.forEach((k, i) => { let v = f[k]; if (v == null || !Number.isFinite(v) || (f.k === 1 && (k === "effR" || k === "volR" || k === "lastR"))) v = S.fill[i]; if (S.L.includes(k)) v = Math.log(Math.max(v, 1e-3)); v = Math.max(-50, Math.min(50, v)); z += S.w[i] * (v - S.mu[i]) / S.sd[i]; });
+  return 1 / (1 + Math.exp(-z));
+}
+// 確認型竭盡：上膛（轉弱或指定的燈）之後 W 分鐘內，價格從高點 H 回落 D%，而且 H 是最近 T 分鐘內的高（H 之後沒再過高）→ 竭盡
+//   hi: "arm" = H 從上膛那刻（前 10 分最高）起算，之後創高就跟著換；"recent" = H = 最近 T 分最高，且 H 離 45 分波段高 ≤ G%（不過高也算）
+function dtConfArm(cf, hs, t, C, ref){
+  cf.until = t + C.W * 60;
+  if (C.hi === "recent") { cf.fired = false; return; }
+  if (cf.H == null || cf.fired) { let H = -Infinity, tH = t; for (let j = hs.length - 1; j >= 0 && hs[j][0] >= t - 600; j--) if (hs[j][1] > H) { H = hs[j][1]; tH = hs[j][0]; } cf.H = H; cf.tH = tH; cf.fired = false; }
+}
+function dtConfStep(x, hs, cf, PX, ref, ev, pushLast, name){
+  const C = PX.conf, [s, p, hw] = x;
+  if (s > cf.until) { cf.H = null; return; }
+  let H = cf.H, tH = cf.tH;
+  if (C.hi === "recent") {
+    H = -Infinity; let L = -Infinity;
+    for (let j = hs.length - 1; j >= 0 && hs[j][0] >= s - 45 * 60; j--) { L = Math.max(L, hs[j][1]); if (hs[j][0] >= s - C.T * 60 && hs[j][1] > H) { H = hs[j][1]; tH = hs[j][0]; } }
+    if (H < L - C.G * ref / 100) return;
+  } else {
+    if (H == null) return;
+    if (hw > H) { cf.H = H = hw; cf.tH = tH = s; cf.fired = false; }
+    if (s - tH > C.T * 60) return;
+  }
+  if (cf.fired || p > H - C.D * ref / 100) return;
+  cf.fired = true;
+  if (pushLast.exh != null && s - pushLast.exh.t <= (PX.dd ?? 300)) return;
+  pushLast.exh = {t: s, p};
+  ev.push({kind: "exh", confX: {H, tH, D: C.D}, t: s, side: "o", p, mode: name});
 }
 function dtStrong(hs, t, side, ext, ref, c){
   let j0 = hs.length; while (j0 > 0 && hs[j0 - 1][0] >= t - c.w * 60) j0--;
@@ -341,6 +485,7 @@ function dtCfgHTML(){
       <input type="checkbox" id="dtOn" ${dtOpt.on ? "checked" : ""}> 當沖神器</label>
     <label title="每格下面的紀錄只列連次到這個數字以上的段（只影響顯示，匯出 CSV 是全部）">紀錄列連次≥<input type="number" id="dtMinN" min="1" max="99" value="${dtOpt.minN}"></label>
     <label title="小哥原版：每 5 秒只要反方向贏一格，連次就翻號（紅 +N 變綠 −1）。不勾 = 用右邊的打斷門檻，零星插單不打斷"><input type="checkbox" id="dtOrig" ${dtOpt.orig ? "checked" : ""}> 原版</label>
+    <label title="買賣燈不要一直交叉：被擋的燈灰字記一筆、不叫不閃。換邊門檻 = 上一顆是另一邊的燈，價格要反向走 X% 才放；順勢 = 開盤價之上擋賣盤燈、之下擋買盤燈（回推：換邊門檻2% 擋掉的多半是準度低的燈；順勢擋掉的不比留下來的差，只是少吵）">交叉<select id="dtXgate">${Object.entries(DT_XGATE).map(([k, v]) => `<option value="${k}" ${(dtOpt.xgate || "none") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
     <label title="${Object.values(DT_MODES).map(m => m.name + "：" + m.tip).join("\n")}">竭盡模式<select id="dtMode">${Object.entries(DT_MODES).map(([k, m]) => `<option value="${k}" ${dtOpt.mode === k ? "selected" : ""}>${m.name}</option>`).join("")}</select></label>
     <label class="dt-brk" title="反方向的量要累積到「這段最近 6 格（30 秒）算進連次的量」的幾 % 才算翻轉；沒到就當零星插單，連次不歸零">打斷≥<input type="number" id="dtBrk" min="5" max="500" step="5" value="${dtOpt.brk}">%</label>
     <button class="btn ghost" id="dtCsv" title="把這組每一段連續（方向、時間、連次、連量、均量比、價格、下一段）存成 CSV，用 Excel 統計">📥 匯出連次紀錄</button>
@@ -362,6 +507,7 @@ function dtCfgBind(){
   $("dtOrig").onchange = e => { dtOpt.orig = e.target.checked; dtModeCls(); re(); };
   $("dtMode").onchange = e => { dtOpt.mode = e.target.value in DT_MODES ? e.target.value : "now"; e.target.title = dtMode().tip; dtModeCls(); re(); };
   $("dtMode").title = dtMode().tip;
+  $("dtXgate").onchange = e => { dtOpt.xgate = e.target.value in DT_XGATE ? e.target.value : "none"; re(); };
   $("dtBigQ").onchange = e => { dtOpt.bigQ = Math.max(1, +e.target.value || DT_DEF.bigQ); re(); };
   $("dtBigX").onchange = e => { dtOpt.bigX = Math.max(0, +e.target.value || 0); re(); };
   $("dtStall").onchange = e => { dtOpt.stall = Math.max(2, +e.target.value || DT_DEF.stall); re(); };
@@ -405,6 +551,7 @@ function dtBeep(kind){
 const dtV = v => v == null ? "–" : v >= 10000 ? (v / 10000).toFixed(1) + "萬" : Math.round(v).toLocaleString();
 const dtEvTxt = (e, nm) => {
   const side = e.side === "o" ? "連外" : "連內";
+  if (e.confX) return `${qHM(e.t, true)} ${nm} 買盤竭盡［${e.mode}］：轉弱之後從 ${qNum(e.confX.H)}（${qHM(e.confX.tH, true)}）回落 ${e.confX.D}% 沒再過高 @${qNum(e.p)}`;
   if (e.pushX) { const f = e.pushX; return `${qHM(e.t, true)} ${nm} 買盤${e.kind === "exh" ? "竭盡" : "轉弱"}［${e.mode}］：波段 ${f.leg.toFixed(1)}%、第 ${f.k} 推，這推 ${e.mv.toFixed(1)}%／${dtV(e.vol)} 張${f.k > 1 ? `（最大推 ${f.bigMv.toFixed(1)}%、上一推 ${f.lastMv.toFixed(1)}%；量是最大推的 ${f.volR.toFixed(1)} 倍、效率 ${f.effR.toFixed(2)} 倍）` : ""}，反向 ${dtV(e.fv)} 張 @${qNum(e.p)}`; }
   if (e.kind === "lit") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "紅燈亮" : "綠燈亮"}：${side} ${e.n} 次 ${dtV(e.vol)} 張，均量比 ${e.ratio.toFixed(1)} 倍 @${qNum(e.p)}`;
   if (e.kind === "big") return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "連外中有內盤大單" : "連內中有外盤大單"} ${dtV(e.q)} 張（這段每格平均 ${dtV(e.per)} 張）：${side} ${e.n} 次 @${qNum(e.p)}`;
@@ -417,7 +564,7 @@ const dtEvTxt = (e, nm) => {
   if (e.mode) return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}［${e.mode}${e.again ? "・再創" + (e.side === "o" ? "高" : "低") : ""}］：${side} ${e.n} 次 ${dtV(e.vol)} 張（占今日 ${e.vp.toFixed(1)}%、推幅 ${e.mv.toFixed(1)}%），反向 ${dtV(e.fv)} 張（強度 ${e.str.toFixed(1)} 倍）${e.leg != null ? `，波段 ${e.leg.toFixed(1)}%、第 ${e.push} 段` : ""} @${qNum(e.p)}`;
   return `${qHM(e.t, true)} ${nm} ${e.side === "o" ? "買盤竭盡" : "賣盤竭盡"}：${side} ${e.n} 次 ${dtV(e.vol)} 張結束，翻號 ${dtV(e.fv)} 張${e.str != null ? `（強度 ${e.str.toFixed(1)} 倍${e.str >= 2 ? "，強" : "，弱"}）` : ""} @${qNum(e.p)}`;
 };
-const dtEvCls = e => e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" || e.kind === "warn5" || e.kind === "weak" ? "dt-warn" : e.kind === "rest" ? "dt-rest" : (e.side === "o" ? "up" : "down");
+const dtEvCls = e => e.muted ? "dt-rest" : e.kind === "exh" ? (e.side === "o" ? "dt-exh-o" : "dt-exh-i") : e.kind === "big" || e.kind === "stall" || e.kind === "warn5" || e.kind === "weak" ? "dt-warn" : e.kind === "rest" ? "dt-rest" : (e.side === "o" ? "up" : "down");
 
 // 畫一格的當沖神器條：p = 這格資料（slots 或 ticksAll）、now = 算到哪一秒
 function dtDraw(i, p, now){
@@ -462,7 +609,7 @@ function dtDraw(i, p, now){
       <span title="量縮比 = 這段最近 1 分鐘的量 ÷ 這段平均每分鐘量；連次還在加、量縮比低於 0.5 = 越連越沒量（段要 2 分鐘以上才算）">量縮 <b class="${run && run.shrink != null && run.shrink < 0.5 ? "yel" : ""}">${x2(run && run.shrink)}</b></span>
       <span title="同方向第幾波（比上一波破低／過高才 +1），括號 = 這波連量 ÷ 上一波連量">第<b>${run ? run.wave : "–"}</b>波${run && run.vsPrev != null ? ` <b>${run.vsPrev.toFixed(2)}</b>倍` : ""}</span>
       <span title="週轉率 = 今天成交股數 ÷ 發行股數">週轉 <b>${turn}</b></span></div>
-    ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${dtEvCls(e)}">${dtEvTxt(e, "").replace("  ", " ")}</div>`).join("")
+    ${dtOpt.lamp ? `<div class="dt-ev">${evs.length ? evs.map(e => `<div class="${dtEvCls(e)}">${dtEvTxt(e, "").replace("  ", " ")}${e.muted ? `（${e.muted}・不叫）` : ""}</div>`).join("")
       : `<div class="k">還沒有${dtMode().seg == null ? `點燈（連次≥${dtOpt.n}、均量比≥${dtOpt.m}倍）` : `竭盡（${dtMode().name}模式）`}</div>`}</div>` : ""}
     <div class="dt-runwrap">${runTbl}</div>`;
   for (const k of keep) {
@@ -480,8 +627,8 @@ function dtDraw(i, p, now){
     if (seen.has(k)) continue;
     seen.add(k);
     if (first || now - e.t > 20) continue;
-    dtLog.unshift({txt: dtEvTxt(e, nm), cls: dtEvCls(e)});
-    if (e.kind === "rest") continue;   // 休息：只記一筆，不叫不閃
+    dtLog.unshift({txt: dtEvTxt(e, nm) + (e.muted ? `（${e.muted}・不叫）` : ""), cls: dtEvCls(e)});
+    if (e.kind === "rest" || e.muted) continue;   // 休息、被交叉過濾擋掉的：只記一筆，不叫不閃
     const kd = e.kind === "weak" ? "stall" : e.kind;
     ring = ring === "exh" ? ring : ring === "big" && kd !== "exh" ? ring : kd;
   }
