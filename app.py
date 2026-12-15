@@ -999,12 +999,10 @@ _wave_cache = {"key": None, "data": None}
 
 @app.get("/api/waves")
 def waves_get():
-    con = connect()
-    key = con.execute("SELECT (SELECT MAX(date) FROM fut_tx), (SELECT MAX(ts) FROM intraday WHERE code='TX')").fetchone()
-    con.close()
+    """波浪頁（只數日K）：日K＝資料庫＋期交所即時行情接上今天，每次打開都重算；60 秒內重複開直接給上次結果"""
     try:
-        if _wave_cache["key"] != key:
-            _wave_cache.update(key=key, data=waves.analyze())
+        if not _wave_cache["data"] or time.time() - (_wave_cache["key"] or 0) > 60 or request.args.get("force"):
+            _wave_cache.update(key=time.time(), data=waves.analyze())
         return jsonify(_wave_cache["data"])
     except Exception as e:
         traceback.print_exc()

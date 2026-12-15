@@ -567,30 +567,41 @@ async function briefChart(){
 
 
 // ---------- 🌊 波浪理論 ----------
-let WAVE = null, waveAlt = false, WAVE_CH = [];
+let WAVE = null, WAVE_T = 0, waveAlt = false, WAVE_CH = [];
 async function waveShow(){
   if (chTab !== "wave") return;       // 重試／計時器觸發時已經切到別的分頁，不要蓋掉別頁的內容
-  if (!WAVE) {
-    $("chBody").innerHTML = `<div class="k" style="padding:20px">數浪中…</div>`;
-    try { WAVE = await api("/api/waves"); } catch(e) { setTimeout(waveShow, 3000); return; }
+  if (!WAVE || Date.now() - WAVE_T > 60000) {   // 每次點進來（超過 1 分鐘）都重抓日K重新數浪
+    if (!WAVE) $("chBody").innerHTML = `<div class="k" style="padding:20px">抓最新日K、數浪中…</div>`;
+    try { WAVE = await api("/api/waves"); WAVE_T = Date.now(); } catch(e) { setTimeout(waveShow, 3000); return; }
   }
   if (chTab !== "wave") return;       // 載入期間已經切到別的分頁
   const W = WAVE;
   if (W.error || !W.daily) { $("chBody").innerHTML = `<div class="k" style="padding:20px">${W.error || "資料不足"}</div>`; return; }
   $("chDate").innerHTML = `<option>${W.daily.last.date}</option>`;
   const T = W.text, ul = a => `<ul>${(a || []).map(x => `<li>${x}</li>`).join("")}</ul>`;
+  const sc = W.daily.corr.scen || [];
+  if (waveAlt && sc.length < 2) waveAlt = false;
   $("chBody").innerHTML = wlHtml() + `
-    <div class="lu-box brief-sum"><div class="lu-title">🌊 波浪理論：台指期現在在哪個位置？（${W.daily.last.date}）</div>
+    <div class="lu-box brief-sum"><div class="lu-title">🌊 波浪理論（日K）：台指期現在在哪個位置？（${W.daily.last.date}）
+      <button class="btn ghost" id="waveRe" style="margin-left:auto">🔄 重抓日K重新數浪</button></div>
       <div class="lu-guide">${ul(T.summary)}</div></div>
+    <div class="lu-row">
+      <div class="lu-box grow"><div class="lu-title">📉 現在走勢</div>${ul(T.trend)}</div>
+      <div class="lu-box grow"><div class="lu-title">🔮 推測未來走勢</div>${ul(T.forecast)}</div></div>
     <div class="lu-box"><div class="lu-title">日K（全盤，近月連續）
-      <span class="lu-studies" style="margin-left:10px"><button data-wa="0" class="${!waveAlt ? "on" : ""}">主要劇本</button><button data-wa="1" class="${waveAlt ? "on" : ""}">備選劇本（擴張平台）</button></span>
-      <span class="k" style="margin-left:auto">${waveAlt ? "紅虛線＝C 浪目標" : "灰虛線＝整段漲幅的費波南希回檔；綠＝第 4 浪低點；紅實線＝失效價"}</span></div>
-      <div id="waveD" style="height:460px"></div></div>
-    <div class="lu-box"><div class="lu-title">📈 日K 數浪（主要劇本）</div>${ul(T.daily)}
-      <div class="lu-title" style="margin-top:8px">🔀 備選劇本</div>${ul(T.alt)}</div>
+      <span class="lu-studies" style="margin-left:10px">${sc.map((s, i) => `<button data-wa="${i}" class="${(waveAlt ? 1 : 0) === i ? "on" : ""}">${i ? "備選" : "主要"}：${s.name}</button>`).join("")}</span>
+      <span class="k" style="margin-left:auto">黃＝上升 5 浪；藍＝高點後的修正段；虛線＝選中劇本的目標價</span></div>
+      <div id="waveD" style="height:480px"></div></div>
+    <div class="lu-row">
+      ${(T.scen || []).map(s => `<div class="lu-box grow"><div class="lu-title">${s.name}</div>${ul(s.lines)}</div>`).join("")}</div>
+    <div class="lu-row">
+      <div class="lu-box grow"><div class="lu-title">📈 上升 5 浪（大架構）</div>${ul(T.daily)}</div>
+      <div class="lu-box grow"><div class="lu-title">🔻 高點之後的修正</div>${ul(T.corr)}</div></div>
     <div class="lu-row"><div class="lu-box grow"><div class="lu-title">📍 關鍵價位</div>${ul(T.levels)}</div>
       <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>`;
   document.querySelectorAll("#chBody [data-wa]").forEach(b => b.onclick = () => { waveAlt = b.dataset.wa === "1"; waveShow(); });
+  $("waveRe").onclick = async () => { $("waveRe").textContent = "⏳ 重新數浪中…";
+    try { WAVE = await api("/api/waves?force=1"); WAVE_T = Date.now(); } catch(e) {} waveShow(); };
   waveCharts();
   waveLive(false);
 }
@@ -608,27 +619,22 @@ function waveChart(el, bars, intra){
 
 function waveCharts(){
   WAVE_CH.forEach(c => { try { c.remove(); } catch(e) {} }); WAVE_CH = [];
-  const W = WAVE, D = W.daily;
+  const D = WAVE.daily, C = D.corr;
   const {ch: cd, k: kd} = waveChart($("waveD"), D.bars, false);
-  const sc = waveAlt && D.alt ? D.alt : D.primary;
-  const marks = sc.marks.map(m => ({time: m.time, position: m.pos, color: "#ffd600", shape: m.pos === "aboveBar" ? "arrowDown" : "arrowUp", text: m.text}));
-  if (waveAlt && D.alt && D.alt.flat) {
-    marks.push({time: D.alt.flat.a_date, position: "belowBar", color: "#4fc3f7", shape: "arrowUp", text: "A"});
-    marks.push({time: D.top.date, position: "aboveBar", color: "#4fc3f7", shape: "arrowDown", text: "B"});
-    marks.push({time: D.bars[D.bars.length - 1][0], position: "belowBar", color: "#f23645", shape: "arrowDown", text: "C 進行中"});
-    D.alt.flat.c_targets.forEach(x => kd.createPriceLine({price: x.price, color: "#f23645", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `C=${x.r}A`}));
-  } else {
-    marks.push({time: D.bars[D.bars.length - 1][0], position: "belowBar", color: "#4fc3f7", shape: "arrowUp", text: "A→B"});
-  }
+  const P = D.primary;
+  const marks = P.marks.map(m => ({time: m.time, position: m.pos, color: "#ffd600", shape: m.pos === "aboveBar" ? "arrowDown" : "arrowUp", text: m.text}))
+    .concat((C.labels || []).map(m => ({time: m.date, position: m.pos, color: "#4fc3f7", shape: m.pos === "aboveBar" ? "arrowDown" : "arrowUp", text: m.text})));
+  const lastPt = C.points[C.points.length - 1];
+  if (lastPt && lastPt.open) marks.push({time: lastPt.date, position: lastPt.t === "H" ? "aboveBar" : "belowBar", color: "#ff9800", shape: "circle", text: "進行中"});
   LW.createSeriesMarkers(kd, marks.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   cd.addSeries(LW.LineSeries, {color: "rgba(255,214,0,.7)", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false})
-    .setData(sc.points.map(p => ({time: p.date, value: p.price})));
-  if (!waveAlt) {
-    D.fib_all.filter(x => x.r <= 0.5).forEach(x => kd.createPriceLine({price: x.price, color: "#90a4ae", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `回檔${(x.r * 100).toFixed(1)}%`}));
-    kd.createPriceLine({price: D.primary.points[4].price, color: "#26a69a", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "第4浪低點"});
-    kd.createPriceLine({price: D.top.price, color: "#f23645", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "失效價"});
-  }
-  const n = D.bars.length, start = sc.points[0].date;
+    .setData(P.points.map(p => ({time: p.date, value: p.price})));
+  cd.addSeries(LW.LineSeries, {color: "rgba(79,195,247,.8)", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false})
+    .setData(C.points.map(p => ({time: p.date, value: p.price})));
+  const s = (C.scen || [])[waveAlt ? 1 : 0];
+  if (s) s.levels.forEach(x => kd.createPriceLine({price: x.price, color: x.color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: x.title}));
+  kd.createPriceLine({price: D.top.price, color: "#f23645", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "大頭部"});
+  const n = D.bars.length, start = P.points[3].date;
   const fitD = () => cd.timeScale().setVisibleLogicalRange({from: Math.max(0, D.bars.findIndex(b => b[0] >= start) - 10), to: n + 5});
   fitD(); [80, 400].forEach(ms => setTimeout(fitD, ms));
 }
