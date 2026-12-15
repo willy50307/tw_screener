@@ -88,6 +88,11 @@ br2 = br2[br2.side != "X"][["date", "code", "side", "rank", "branch", "buy", "se
 have = set(zip(br.code, br.date))
 br2 = br2[[(c, t) not in have for c, t in zip(br2.code, br2.date)]]
 br = pd.concat([br, br2], ignore_index=True)
+_hot = glob.glob(os.path.join(HERE, "cache", "br_hot*.pkl"))          # 12/15 補抓：熱度 ≥2 的檔日（2025/7~）
+if _hot:
+    br3 = pd.concat([pd.read_pickle(x) for x in _hot], ignore_index=True); br3 = br3[br3.side != "X"][["date", "code", "side", "rank", "branch", "buy", "sell"]]
+    have = set(zip(br.code, br.date)); br3 = br3[[(c, t) not in have for c, t in zip(br3.code, br3.date)]]
+    br = pd.concat([br, br3], ignore_index=True)
 br = br[br.code.isin(codes)]
 br["bn"] = br.branch.map(norm); br["net"] = br.buy - br.sell
 br["is_dt"] = br.bn.isin(DT_LIST); br["is_fx"] = br.bn.apply(lambda s: any(k in s for k in FOREIGN))
