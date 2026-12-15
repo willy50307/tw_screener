@@ -1,6 +1,6 @@
 // ---------- 籌碼整理頁 ----------
 let CH = null, chDate = "";
-const CH_TABS = [["brief", "🧭 今日盤勢分析"], ["wave", "🌊 波浪"], ["setl", "📅 結算日"], ["warr", "🎫 權證分點"], ["opt", "📈 選擇權未平倉"], ["inst", "🏦 三大法人"], ["dt", "🎯 隔日沖分點"], ["trend", "🌊 資金流向"], ["margin", "💳 融資券／借券"], ["tuyang", "🤝 土洋同步"], ["credit", "💵 美國信用利差"]];
+const CH_TABS = [["brief", "🧭 今日盤勢分析"], ["wave", "🌊 波浪"], ["setl", "📅 結算日"], ["warr", "🎫 權證分點"], ["opt", "📈 選擇權未平倉"], ["inst", "🏦 三大法人"], ["dt", "🎯 隔日沖分點"], ["scr", "⭐ 選股過濾"], ["trend", "🌊 資金流向"], ["margin", "💳 融資券／借券"], ["tuyang", "🤝 土洋同步"], ["credit", "💵 美國信用利差"]];
 let chTab = (() => { const u = new URLSearchParams(location.search).get("ch"); if (u) return u;   // 網址 ?page=chips&ch=setl 可以直接開某個分頁
   try { return localStorage.getItem("chTab") || "inst"; } catch(e) { return "inst"; } })();
 let chWho = "fi", chEtf = false;
@@ -26,11 +26,12 @@ async function chShow(){
   if (chTab === "warr") { warrShow(); chStatus(); return; }
   if (chTab === "opt") { optShow(); chStatus(); return; }
   if (chTab === "credit") { creditShow(); chStatus(); return; }
+  if (chTab === "scr") { sfShow(); chStatus(); return; }
   if (!CH || (chDate && CH.date !== chDate)) {
     $("chBody").innerHTML = `<div class="k" style="padding:20px">整理資料中…</div>`;
     try { CH = await api("/api/chips" + (chDate ? "?date=" + chDate : "")); } catch(e) { setTimeout(chShow, 3000); return; }
   }
-  if (["brief", "wave", "setl", "opt", "warr", "credit"].includes(chTab)) return;   // CH 載入期間已經切到別的分頁
+  if (["brief", "wave", "setl", "opt", "warr", "credit", "scr"].includes(chTab)) return;   // CH 載入期間已經切到別的分頁
   chRender();
   chStatus();
 }
@@ -42,6 +43,7 @@ function chRender(){
   if (chTab === "warr") return warrShow();
   if (chTab === "opt") return optShow();
   if (chTab === "credit") return creditShow();
+  if (chTab === "scr") return sfShow();
   if (!CH || CH.error) { $("chBody").innerHTML = `<div class="k" style="padding:20px">${CH ? CH.error : ""}</div>`; return; }
   $("chDate").innerHTML = CH.dates.map(d => `<option ${d === CH.date ? "selected" : ""}>${d}</option>`).join("");
   const f = {inst: chInst, dt: chDt, trend: chTrend, margin: chMargin, tuyang: chTuyang}[chTab] || chInst;
@@ -292,7 +294,7 @@ async function chStatus(){
 }
 let chWasRunning = false;
 
-$("chDate").onchange = () => { if (chTab === "warr") { warrDate = $("chDate").value; WARR = null; } if (chTab === "opt") optDate = $("chDate").value; else if (chTab === "brief") briefDate = $("chDate").value; else chDate = $("chDate").value; chShow(); };
+$("chDate").onchange = () => { if (chTab === "warr") { warrDate = $("chDate").value; WARR = null; } if (chTab === "opt") optDate = $("chDate").value; else if (chTab === "scr") sfDate = $("chDate").value; else if (chTab === "brief") briefDate = $("chDate").value; else chDate = $("chDate").value; chShow(); };
 $("chFetch").onclick = async () => { await post("/api/chips/update", {days: 7}); setTimeout(chStatus, 800); };
 $("chBack").onclick = async () => {
   if (!confirm("補抓過去一年的法人／融資券／借券，和近半年漲停股的券商分點？\n第一次大約 1~2 小時，會在背景跑，可以繼續用 App。")) return;

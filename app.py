@@ -24,6 +24,7 @@ import settle_tail
 import warrants
 import chips
 import credit
+import scrfilter
 import options
 import limitup
 import live
@@ -105,6 +106,10 @@ def scheduler():
                             chips_job["last_try"][key] = now
                             threading.Thread(target=run_chips, args=(7, None, kinds), daemon=True).start()
                             break
+        except Exception:
+            traceback.print_exc()
+        try:
+            scrfilter.auto_tick()            # 選股過濾：資料還沒齊就晚上 7:10 後每 20 分鐘補一次
         except Exception:
             traceback.print_exc()
         try:
@@ -868,6 +873,30 @@ def credit_get():
     except Exception as e:
         traceback.print_exc()
         return jsonify(error=f"{type(e).__name__}: {e}")
+
+
+@app.get("/api/scr")
+def scr_get():
+    try:
+        a = request.args
+        return jsonify(scrfilter.report(a.get("date") or None, int(a.get("min_vol") or scrfilter.MIN_VOL)))
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify(error=f"{type(e).__name__}: {e}")
+
+
+@app.get("/api/scr/status")
+def scr_status():
+    try:
+        return jsonify(scrfilter.status(request.args.get("date") or None))
+    except Exception as e:
+        return jsonify(error=str(e))
+
+
+@app.post("/api/scr/update")
+def scr_update():
+    threading.Thread(target=scrfilter.update, args=((request.get_json() or {}).get("date") or None,), daemon=True).start()
+    return jsonify(ok=True)
 
 
 @app.get("/api/chips/inst_range")
