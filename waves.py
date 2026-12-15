@@ -63,60 +63,69 @@ def score_impulse(p, up=True):
 
 
 def find_impulses(df, piv, up=True, min_size=0.0, end_must_be_extreme=True):
-    """在轉折點裡找 5 浪；每一浪的高低點必須是該段的極值"""
+    """在轉折點裡找 5 浪；每一浪的高低點必須是該段的極值。
+    一邊選點一邊檢查（每段極值、鐵律裡只看前幾浪就能判斷的部分），不合的組合提早剪掉；
+    結果跟逐一窮舉 6 個點完全一樣，但跌深轉折點變多時不會卡住"""
     H, L = df["high"].values, df["low"].values
     lows = [q for q in piv if q[0] == ("L" if up else "H")]
     highs = [q for q in piv if q[0] == ("H" if up else "L")]
-    ext_hi = lambda a, b: H[a:b + 1].max()
-    ext_lo = lambda a, b: L[a:b + 1].min()
+    s = 1 if up else -1
     res = []
-    last = len(df) - 1
-    for s0 in lows:
-        for a in highs:
-            if a[1] <= s0[1]:
+
+    def leg_ok(k, i0, i1, p0, p1):
+        if up:
+            if k % 2 == 0:
+                return H[i0:i1 + 1].max() <= p1 + 1e-6 and L[i0:i1 + 1].min() >= p0 - 1e-6
+            return L[i0:i1 + 1].min() >= p1 - 1e-6
+        if k % 2 == 0:
+            return L[i0:i1 + 1].min() >= p1 - 1e-6 and H[i0:i1 + 1].max() <= p0 + 1e-6
+        return H[i0:i1 + 1].max() <= p1 + 1e-6
+
+    def partial_ok(pr):
+        """鐵律裡只靠前 n 個點就能判斷的：各浪方向、第 2 浪不破起點、第 4 浪不跟第 1 浪重疊"""
+        n = len(pr)
+        k = n - 2                                   # 剛加上的這一浪
+        w = s * (pr[k + 1] - pr[k])
+        if (k % 2 == 0 and w <= 0) or (k % 2 == 1 and w >= 0):
+            return False
+        if n == 3 and s * (pr[2] - pr[0]) <= 0:
+            return False
+        if n == 5 and s * (pr[4] - pr[1]) <= 0:
+            return False
+        return True
+
+    seqs = [lows, highs, lows, highs, lows, highs]
+    ix, pr = [], []
+
+    def rec(depth):
+        for q in seqs[depth]:
+            if depth and q[1] <= ix[-1]:
                 continue
-            for b in lows:
-                if b[1] <= a[1]:
+            ix.append(q[1]); pr.append(q[2])
+            try:
+                if depth and not partial_ok(pr):
                     continue
-                for c in highs:
-                    if c[1] <= b[1]:
-                        continue
-                    for d in lows:
-                        if d[1] <= c[1]:
-                            continue
-                        for e in highs:
-                            if e[1] <= d[1]:
-                                continue
-                            pr = [s0[2], a[2], b[2], c[2], d[2], e[2]]
-                            sc = score_impulse(pr, up)
-                            if not sc:
-                                continue
-                            ix = [s0[1], a[1], b[1], c[1], d[1], e[1]]
-                            # 每一段的極值檢查
-                            ok = True
-                            for k in range(5):
-                                lo_, hi_ = ix[k], ix[k + 1]
-                                if up:
-                                    if k % 2 == 0 and ext_hi(lo_, hi_) > pr[k + 1] + 1e-6: ok = False
-                                    if k % 2 == 0 and ext_lo(lo_, hi_) < pr[k] - 1e-6: ok = False
-                                    if k % 2 == 1 and ext_lo(lo_, hi_) < pr[k + 1] - 1e-6: ok = False
-                                else:
-                                    if k % 2 == 0 and ext_lo(lo_, hi_) < pr[k + 1] - 1e-6: ok = False
-                                    if k % 2 == 0 and ext_hi(lo_, hi_) > pr[k] + 1e-6: ok = False
-                                    if k % 2 == 1 and ext_hi(lo_, hi_) > pr[k + 1] + 1e-6: ok = False
-                                if not ok:
-                                    break
-                            if not ok:
-                                continue
-                            size = abs(pr[5] / pr[0] - 1)
-                            if size < min_size:
-                                continue
-                            # 第 5 浪要是起點之後到現在的最高（最低）點 → 這組 5 浪「已完成、目前在修正」
-                            if end_must_be_extreme:
-                                if up and H[ix[5]:].max() > pr[5] + 1e-6: continue
-                                if not up and L[ix[5]:].min() < pr[5] - 1e-6: continue
-                            total = sc[0] + 1.2 * math.log1p(size * 5)
-                            res.append({"score": total, "fit": sc[0], "idx": ix, "price": pr, "ratios": sc[1], "size": size, "up": up})
+                if depth and not leg_ok(depth - 1, ix[-2], ix[-1], pr[-2], pr[-1]):
+                    continue
+                if depth < 5:
+                    rec(depth + 1)
+                    continue
+                sc = score_impulse(pr, up)
+                if not sc:
+                    continue
+                size = abs(pr[5] / pr[0] - 1)
+                if size < min_size:
+                    continue
+                # 第 5 浪要是起點之後到現在的最高（最低）點 → 這組 5 浪「已完成、目前在修正」
+                if end_must_be_extreme:
+                    if up and H[ix[5]:].max() > pr[5] + 1e-6: continue
+                    if not up and L[ix[5]:].min() < pr[5] - 1e-6: continue
+                total = sc[0] + 1.2 * math.log1p(size * 5)
+                res.append({"score": total, "fit": sc[0], "idx": list(ix), "price": list(pr), "ratios": sc[1], "size": size, "up": up})
+            finally:
+                ix.pop(); pr.pop()
+
+    rec(0)
     return sorted(res, key=lambda x: -x["score"])
 
 
