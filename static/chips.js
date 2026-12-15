@@ -598,13 +598,11 @@ async function waveShow(){
       <div class="lu-box grow"><div class="lu-title">📈 上升 5 浪（大架構）</div>${ul(T.daily)}</div>
       <div class="lu-box grow"><div class="lu-title">🔻 高點之後的修正</div>${ul(T.corr)}</div></div>
     <div class="lu-row"><div class="lu-box grow"><div class="lu-title">📍 關鍵價位</div>${ul(T.levels)}</div>
-      <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>
-    <details class="st-fold wl-fold"><summary>⚡ 5 分K 細浪（另一個功能，主劇本要手動更新，預設收起）</summary>${wlHtml()}</details>`;
+      <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>`;
   document.querySelectorAll("#chBody [data-wa]").forEach(b => b.onclick = () => { waveAlt = b.dataset.wa === "1"; waveShow(); });
   $("waveRe").onclick = async () => { $("waveRe").textContent = "⏳ 重新數浪中…";
     try { WAVE = await api("/api/waves?force=1"); WAVE_T = Date.now(); } catch(e) {} waveShow(); };
-  waveCharts();
-  waveLive(false);
+  waveCharts();      // 5 分K 細浪（waveLive）已拿掉，只留日K
 }
 
 function waveChart(el, bars, intra){
@@ -661,7 +659,7 @@ async function waveLive(force){
   if (chTab !== "wave" || !$("wlBox")) return;
   wlRender(); wlScrRender(); wlSubRender();
 }
-window.waveLiveRefresh = () => { if (window.CUR_PAGE === "chips" && chTab === "wave") waveLive(true); };
+window.waveLiveRefresh = () => { if (window.CUR_PAGE === "chips" && chTab === "wave") { WAVE_T = 0; waveShow(); } };   // 「更新資料」：重抓日K重新數浪
 // 停在波浪頁時每 60 秒自動重算一次（夜盤、盤中都會跟著更新）；展開中的主劇本／細浪下拉區不重畫
 setInterval(() => { if (window.CUR_PAGE === "chips" && chTab === "wave" && $("wlBox") && !document.hidden) waveLiveAuto(); }, 60000);
 async function waveLiveAuto(){
