@@ -2,6 +2,9 @@
 
 用法（盤後跑，13:30 收盤集合競價才會在裡面）：
     python tools/backfill_ticks.py 7765 [其他代號…]
+    python tools/backfill_ticks.py AI伺服器=2382,3231,2356 記憶體=2408,2344 7765
+      「族群=代號,代號」會記在錄影檔裡，重播選單照 日期 → 族群 → 個股 分；沒寫族群的歸「補抓」。
+      同一檔可以在好幾個族群；之後再補同一檔，族群會合併不會蓋掉。
 
 做法：另開一個程序、用設定裡的群益帳號自己登入（不會踢掉選股王的連線，11/01 實測），
 RequestTicks 後群益會把今天全部逐筆回補（OnNotifyHistoryTicksLONG），收到不再增加就存檔。
@@ -28,8 +31,23 @@ def wait(cond, sec):
     return False
 
 
-def main(codes):
-    codes = list(dict.fromkeys(c for c in codes if c))
+GROUPS = {}   # 代號 -> {族群: 在族群裡的順序}
+
+
+def parse(args):
+    codes = []
+    for a in args:
+        g, _, cs = a.rpartition("=")
+        g = g.strip() or "補抓"
+        for i, c in enumerate(x.strip() for x in cs.replace("，", ",").split(",")):
+            if c:
+                codes.append(c)
+                GROUPS.setdefault(c, {}).setdefault(g, len([1 for v in GROUPS.values() if g in v]))
+    return list(dict.fromkeys(codes))
+
+
+def main(args):
+    codes = parse(args)
     p = settings.load()
     if not p.get("capital_id") or not p.get("capital_pwd"):
         sys.exit("設定裡沒有群益帳號")
@@ -85,9 +103,17 @@ def save(c):
     name = day.strftime("%Y%m%d") + "_backfill_" + c
     os.makedirs(capital.REC_DIR, exist_ok=True)
     path = os.path.join(capital.REC_DIR, name + ".jsonl")
+    groups = {}
+    try:   # 同一檔之前補過：族群合併
+        with open(path, encoding="utf-8") as f:
+            groups = json.loads(f.readline()).get("groups") or {}
+    except (OSError, ValueError):
+        pass
+    for g, i in GROUPS.get(c, {}).items():
+        groups[g] = i
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps({"k": "meta", "codes": [c], "slots": [c], "names": {c: capital._names.get(c, "")},
-                            "ref": {c: (capital._quotes.get(c) or {}).get("y")}, "t": t0, "backfill": True},
+                            "ref": {c: (capital._quotes.get(c) or {}).get("y")}, "t": t0, "backfill": True, "groups": groups},
                            ensure_ascii=False) + "\n")
         for t in ticks:   # 寫成即時逐筆（k=t），重播的時間軸才會一路走到收盤
             f.write(json.dumps({"k": "t", "c": c, "t": t[0], "ms": t[5], "p": t[1], "q": t[2], "b": t[3], "a": t[4]},

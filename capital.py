@@ -515,7 +515,7 @@ def recordings():
                     meta = json.loads(f.readline())
             except Exception:
                 continue
-            out.append({"name": fn[:-6], "codes": meta.get("codes", []), "slots": meta.get("slots"), "names": meta.get("names", {}), "size": os.path.getsize(p)})
+            out.append({"name": fn[:-6], "codes": meta.get("codes", []), "slots": meta.get("slots"), "groups": meta.get("groups"), "names": meta.get("names", {}), "size": os.path.getsize(p)})
     return out
 
 

@@ -670,13 +670,15 @@ table.qw th:nth-child(-n+2),table.qw td:nth-child(-n+2){text-align:left}
 /* 錄影重播：📁 選錄影 小框（左日期、右股票勾選） */
 .qr-pick-wrap{position:relative}
 .qr-pick{display:none;position:absolute;top:110%;left:0;z-index:9500;background:var(--panel);border:1px solid var(--line);border-radius:8px;
-  box-shadow:0 6px 24px rgba(0,0,0,.5);width:720px;max-width:92vw;height:420px;max-height:75vh}
+  box-shadow:0 6px 24px rgba(0,0,0,.5);width:860px;max-width:94vw;height:440px;max-height:75vh}
 .qr-pick.open{display:flex}
 .qr-days{width:130px;border-right:1px solid var(--line);overflow:auto;padding:6px 0}
 .qr-day{padding:6px 10px;cursor:pointer;white-space:nowrap}
 .qr-day:hover{background:var(--line)}
 .qr-day.on{background:rgba(41,98,255,.18);color:#fff}
 .qr-day .k{font-size:11px;margin-left:4px}
+.qr-grps{width:170px}
+.qr-segs b{margin-right:6px}
 .qr-right{flex:1;display:flex;flex-direction:column;min-width:0;padding:8px;gap:8px}
 .qr-segs{display:flex;flex-wrap:wrap;gap:6px}
 .qr-stocks{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px;align-content:start}
