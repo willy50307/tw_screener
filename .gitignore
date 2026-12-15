@@ -50,3 +50,4 @@ desktop.ini
 .claude/settings.local.json
 analysis/short_ai/cache/
 analysis/intraday_ls/cache/
+analysis/post_high/cache/
