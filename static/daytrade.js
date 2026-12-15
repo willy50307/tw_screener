@@ -115,6 +115,18 @@ const DT_MODES = {
   p15: {name: "推15 平衡・評分＋確認", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
          push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.405445172840743]}], "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30}},
          tip: "平衡 評分前10%＋轉弱後回落。竭盡在頂：前段 51%、後段 59%；抓到真拉升頂 38%；每檔每天 1.9 次；之後15分再創高 39%、先跌1%勝率 58%、離頂中位 0.44%。轉弱 = 平衡・強那種強燈（每檔每天 1.1 次）"},
+  // 12/16 a 版（抓反彈頂／短周期高點，見 analysis/當沖神器_竭盡a版新模式_20261216.pdf）：
+  //   tier.rs = 上一顆強燈後回落 ≥rs% 就重新起算（不用再比上一顆高 1%）；tier.a2 = 反彈段（離今日高 ≥1.5%）波段門檻；
+  //   tier.vwg = 反彈段的強燈價格不能低於均價線 vwg% 以上；conf.rearm = 新上膛時近 10 分高比舊高點低 ≥rearm% 就換新高點
+  p09a: {name: "推09a 平衡・轉弱後確認＋反彈頂", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10, rs: 2, a2: 2.5, vwg: 0.7},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30, "rearm": 1}},
+         tip: "推09＋反彈頂：強燈回落2%重新起算、反彈段波段≥2.5%且不低於均價線0.7%、確認高點換新。驗證段：在頂 49%、抓頂 44%（反彈頂 36%，原版 7%）、勝率 56%、被洗 33%、每檔每天 1.8 次。短周期高點提醒＋小部位進場"},
+  p13a: {name: "推13a 小哥式・轉弱後確認＋反彈頂", seg: 0, o: {n: 5, vp: 1, mv: 0, ps: 0}, i: {n: 5, vp: 1, mv: 0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10, rs: 2, a2: 2.5, vwg: 1.5},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30, "rearm": 1}},
+         tip: "推13＋反彈頂：強燈回落2%重新起算、反彈段波段≥2.5%且不低於均價線1.5%、確認高點換新。驗證段：在頂 51%、抓頂 37%（反彈頂 25%，原版 5%）、勝率 58%、被洗 33%、每檔每天 1.4 次。主峰＋反彈進場用"},
+  p15a: {name: "推15a 平衡・評分＋確認＋反彈頂", seg: 50, o: {n: 5, vp: 0.5, mv: 0.6, ps: 0.5}, i: {n: 3, vp: 0, mv: 1.0, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10, rs: 1.5},
+         push: {"weak": {"strong": true}, "reHi": 0.3, "score": DT_SCORE_BAL, "exh": [{"leg": [2], "k": [2], "score": [0.405445172840743]}], "conf": {"arm": "weak", "hi": "arm", "D": 0.5, "T": 3, "W": 30, "rearm": 1}},
+         tip: "推15＋反彈頂：強燈回落1.5%重新起算、確認高點換新。驗證段：抓頂 52%（反彈頂 51%，原版 14%）全部最多，但在頂 40%、每檔每天 2.6 次。每個高點都要叫的提醒用"},
   p16: {name: "推16 嚴格・背離＋確認", seg: 0, o: {n: 5, vp: 0.5, mv: 0.8, ps: 0.5}, i: {n: 5, vp: 1, mv: 0.6, ps: 0}, tier: {w: 45, a: 2, b: 2, e: 1, W: 10},
          push: {"weak": {"strong": true}, "reHi": 0.3, "exh": [{"leg": [2.5], "k": [2], "effR": [null, 1.0], "volR": [0.5], "newhi": [0.0501]}], "conf": {"arm": [{"leg": [2], "k": [2]}], "hi": "arm", "D": 0.6, "T": 3, "W": 20}},
          tip: "嚴格 背離＋確認。竭盡在頂：前段 51%、後段 57%；抓到真拉升頂 29%；每檔每天 1.4 次；之後15分再創高 36%、先跌1%勝率 54%、離頂中位 0.50%。轉弱 = 平衡・強那種強燈（每檔每天 0.4 次）"},
@@ -245,7 +257,7 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
   const quiet = !!(MX && (MX.strong || MX.bar || MX.tier));   // 12/14 第二批模式：只跳竭盡（和轉弱警告），不跳大單、漲不動／跌不動
   const W = Math.max(DT_SEC, opt.win || 30), B = MX ? MX.seg / 100 : opt.orig ? 0 : (opt.brk ?? 50) / 100;   // 原版：一格反方向就翻
   let cum = 0, run = null, avg5 = null, pend = [], vOpen = null;
-  const hs = [], strongLast = {o: null, i: null}, pushLast = {};
+  const hs = [], strongLast = {o: null, i: null}, pushLast = {}; /* a 版：強燈後最低點、今日最高（反彈段判斷） */ const strongLow = {o: Infinity, i: -Infinity}; let dayHiA = -Infinity;
   const PX = MX && MX.push, cx = {cumV: 0, cumPV: 0, nS: 0, dayHi: -Infinity}, cf = {until: -1, H: null, tH: null, fired: false};   // 推比模式：均價線／今日高、確認型竭盡的狀態
   let prevX = null;   // hs = 走完的格子 [秒, 最高, 最低]（強弱篩選用）
   const refP = ref || (slots.length ? slots[0][4] : 0);
@@ -289,7 +301,7 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     const d9 = s - s % 86400 + 9 * 3600, el = Math.floor((Math.min(s, d9 + 16500) - d9) / DT_SEC);
     avg5 = el >= 12 && cum > 0 ? cum / el : null;   // 開盤第一分鐘還沒有基準
     if (vOpen == null) vOpen = s % 86400 <= 9 * 3600 + 5 ? v : 0;   // 開盤集合競價那格
-    cum += v;
+    cum += v; dayHiA = Math.max(dayHiA, hw ?? p); strongLow.o = Math.min(strongLow.o, lw ?? p); strongLow.i = Math.max(strongLow.i, hw ?? p);
     if (MX && (MX.strong || MX.tier)) hs.push([s, hw ?? p, lw ?? p]);
     if (PX) {
       if (prevX && PX.conf && opt.lamp) dtConfStep(prevX, hs, cf, PX, refP, ev, pushLast, M.name);   // 上一格走完：確認型竭盡
@@ -306,14 +318,16 @@ function dtCalc(slots, now, opt = dtOpt, ref = null){
     if (MX && MX.o && opt.lamp) {   // 新模式：每一格反方向格都檢查竭盡
       const c = MX[run.side], pv = pend.reduce((a, y) => a + y[3], 0), ps = run.n && run.vol ? pv / (run.vol / run.n) : 0;
       const mv = mvOf(run), vp = vpOf(run), ext = run.side === "o" ? run.hh : run.ll;
-      if (run.n >= c.n && vp >= c.vp && mv >= c.mv && ps >= c.ps && (run.exhExt == null || (run.side === "o" ? ext > run.exhExt : ext < run.exhExt))) {
+      const reb = run.side === "o" && refP && (dayHiA - ext) / refP * 100 >= 1.5;
+      if (run.n >= c.n && vp >= c.vp * (reb && MX.vpf != null ? MX.vpf : 1) && mv >= c.mv && ps >= c.ps && (run.exhExt == null || (run.side === "o" ? ext > run.exhExt : ext < run.exhExt))) {
         run.exhExt = ext; run.exhN = (run.exhN || 0) + 1;
-        const SC = MX.strong || MX.tier, sg = SC ? dtStrong(hs, x[0], run.side, ext, refP, SC) : null;
+        const SC = MX.strong || MX.tier, SCx = SC && SC.a2 != null && reb ? {...SC, a: SC.a2} : SC, sg = SC ? dtStrong(hs, x[0], run.side, ext, refP, SCx) : null;
         let emit = true, strong = false;
         if (sg) {   // 強篩選：波段幅度、推了幾段、同方向上一個強燈之後要再往前推 e%
-          const q = strongLast[run.side], fwd = q == null ? Infinity : (x[4] - q) / q * 100 * (run.side === "o" ? 1 : -1);
-          strong = sg.ok && fwd >= SC.e;
-          if (strong) strongLast[run.side] = x[4];
+          let q = strongLast[run.side]; if (SC.rs != null && q != null && (run.side === "o" ? q - strongLow.o : strongLow.i - q) / refP * 100 >= SC.rs) q = null;
+          const fwd = q == null ? Infinity : (x[4] - q) / q * 100 * (run.side === "o" ? 1 : -1);
+          strong = sg.ok && fwd >= SC.e && !(reb && SC.vwg != null && cx.cumV > 0 && (x[4] - cx.cumPV / cx.cumV) / refP * 100 < -SC.vwg);
+          if (strong) { strongLast[run.side] = x[4]; strongLow[run.side] = x[4]; }
           if (MX.strong) emit = strong;
         }
         if (PX && run.side === "o") {   // 推比模式（買盤）：這一推跟前面推比，決定竭盡／轉弱（條件見 DT_MODES 上面的說明）
@@ -680,7 +694,8 @@ function dtScore(f, S){
 function dtConfArm(cf, hs, t, C, ref){
   cf.until = t + C.W * 60;
   if (C.hi === "recent") { cf.fired = false; return; }
-  if (cf.H == null || cf.fired) { let H = -Infinity, tH = t; for (let j = hs.length - 1; j >= 0 && hs[j][0] >= t - 600; j--) if (hs[j][1] > H) { H = hs[j][1]; tH = hs[j][0]; } cf.H = H; cf.tH = tH; cf.fired = false; }
+  let H10 = -Infinity; for (let j = hs.length - 1; j >= 0 && hs[j][0] >= t - 600; j--) H10 = Math.max(H10, hs[j][1]);
+  if (cf.H == null || cf.fired || (C.rearm != null && H10 < cf.H - C.rearm * ref / 100)) { let H = -Infinity, tH = t; for (let j = hs.length - 1; j >= 0 && hs[j][0] >= t - 600; j--) if (hs[j][1] > H) { H = hs[j][1]; tH = hs[j][0]; } cf.H = H; cf.tH = tH; cf.fired = false; }
 }
 function dtConfStep(x, hs, cf, PX, ref, ev, pushLast, name){
   const C = PX.conf, [s, p, hw] = x;
