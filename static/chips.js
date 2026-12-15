@@ -581,7 +581,7 @@ async function waveShow(){
   const T = W.text, ul = a => `<ul>${(a || []).map(x => `<li>${x}</li>`).join("")}</ul>`;
   const sc = W.daily.corr.scen || [];
   if (waveAlt && sc.length < 2) waveAlt = false;
-  $("chBody").innerHTML = wlHtml() + `
+  $("chBody").innerHTML = `
     <div class="lu-box brief-sum"><div class="lu-title">🌊 波浪理論（日K）：台指期現在在哪個位置？（${W.daily.last.date}）
       <button class="btn ghost" id="waveRe" style="margin-left:auto">🔄 重抓日K重新數浪</button></div>
       <div class="lu-guide">${ul(T.summary)}</div></div>
@@ -598,7 +598,8 @@ async function waveShow(){
       <div class="lu-box grow"><div class="lu-title">📈 上升 5 浪（大架構）</div>${ul(T.daily)}</div>
       <div class="lu-box grow"><div class="lu-title">🔻 高點之後的修正</div>${ul(T.corr)}</div></div>
     <div class="lu-row"><div class="lu-box grow"><div class="lu-title">📍 關鍵價位</div>${ul(T.levels)}</div>
-      <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>`;
+      <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>
+    <details class="st-fold wl-fold"><summary>⚡ 5 分K 細浪（另一個功能，主劇本要手動更新，預設收起）</summary>${wlHtml()}</details>`;
   document.querySelectorAll("#chBody [data-wa]").forEach(b => b.onclick = () => { waveAlt = b.dataset.wa === "1"; waveShow(); });
   $("waveRe").onclick = async () => { $("waveRe").textContent = "⏳ 重新數浪中…";
     try { WAVE = await api("/api/waves?force=1"); WAVE_T = Date.now(); } catch(e) {} waveShow(); };
