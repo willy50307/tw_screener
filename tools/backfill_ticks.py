@@ -6,7 +6,7 @@
 做法：另開一個程序、用設定裡的群益帳號自己登入（不會踢掉選股王的連線，11/01 實測），
 RequestTicks 後群益會把今天全部逐筆回補（OnNotifyHistoryTicksLONG），收到不再增加就存檔。
 五檔沒辦法事後補，所以錄影裡只有逐筆；當沖神器用的是逐筆的外內盤，照樣能算竭盡。
-逐筆＋五檔一次最多 10 檔。不改選股王、不會重開選股王。"""
+逐筆一次最多訂 10 檔，超過就分批（補完退訂再下一批），一檔存一個錄影檔。不改選股王、不會重開選股王。"""
 import datetime as dt
 import json
 import os
@@ -29,7 +29,7 @@ def wait(cond, sec):
 
 
 def main(codes):
-    codes = [c for c in codes if c][:capital.MAX_TICKS]
+    codes = list(dict.fromkeys(c for c in codes if c))
     p = settings.load()
     if not p.get("capital_id") or not p.get("capital_pwd"):
         sys.exit("設定裡沒有群益帳號")
@@ -52,40 +52,47 @@ def main(codes):
     quote.SKQuoteLib_EnterMonitorLONG()
     if not wait(capital.ready, 60):
         sys.exit("報價主機 60 秒沒準備好")
-    quote.SKQuoteLib_RequestStocks(1, ",".join(codes))
-    for i, c in enumerate(codes):
-        print(c, "RequestTicks", quote.SKQuoteLib_RequestTicks(i, c), flush=True)
-
-    # 回補要等一下；筆數連續 15 秒不再增加（而且每檔都有）就算收完，最多等 3 分鐘
-    last, still_since, end = None, time.time(), time.time() + 180
-    while time.time() < end:
-        wait(lambda: False, 1)
-        n = tuple(len(capital._ticks.get(c, [])) for c in codes)
-        if n != last:
-            last, still_since = n, time.time()
-            print("筆數", dict(zip(codes, n)), flush=True)
-        elif all(n) and time.time() - still_since > 15:
-            break
+    for i in range(0, len(codes), capital.MAX_TICKS):   # 逐筆一次最多 10 檔：一批補完退訂再下一批
+        batch = codes[i:i + capital.MAX_TICKS]
+        quote.SKQuoteLib_RequestStocks(1, ",".join(batch))
+        for k, c in enumerate(batch):
+            print(c, "RequestTicks", quote.SKQuoteLib_RequestTicks(k, c), flush=True)
+        # 回補要等一下；筆數連續 15 秒不再增加（而且每檔都有）就算收完，最多等 3 分鐘
+        last, still_since, end = None, time.time(), time.time() + 180
+        while time.time() < end:
+            wait(lambda: False, 1)
+            n = tuple(len(capital._ticks.get(c, [])) for c in batch)
+            if n != last:
+                last, still_since = n, time.time()
+            elif all(n) and time.time() - still_since > 15:
+                break
+        for c in batch:
+            quote.SKQuoteLib_CancelRequestTicks(c)
+        wait(lambda: False, 2)
+        for c in batch:
+            save(c)
     quote.SKQuoteLib_LeaveMonitor()
 
-    got = [c for c in codes if capital._ticks.get(c)]
-    if not got:
-        sys.exit("一筆都沒收到")
-    t_all = [t for c in got for t in capital._ticks[c]]
-    day = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=t_all[0][0])
+
+def save(c):
+    """一檔存一個錄影檔：data/recordings/<日期>_backfill_<代號>.jsonl"""
+    ticks = sorted(capital._ticks.get(c, []))   # 不去重：同一秒同價同量的兩筆是真的兩筆
+    if not ticks:
+        print(c, "沒有逐筆（今天沒成交或代號錯）", flush=True)
+        return
+    day = dt.datetime(1970, 1, 1) + dt.timedelta(seconds=ticks[0][0])
     t0 = int((day.replace(hour=8, minute=59, second=0) - dt.datetime(1970, 1, 1)).total_seconds())
-    name = day.strftime("%Y%m%d") + "_backfill_" + "_".join(got)
+    name = day.strftime("%Y%m%d") + "_backfill_" + c
     os.makedirs(capital.REC_DIR, exist_ok=True)
     path = os.path.join(capital.REC_DIR, name + ".jsonl")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps({"k": "meta", "codes": got, "slots": got, "names": {c: capital._names.get(c, "") for c in got},
-                            "ref": {c: (capital._quotes.get(c) or {}).get("y") for c in got}, "t": t0,
-                            "backfill": True}, ensure_ascii=False) + "\n")
-        for c in got:   # 寫成即時逐筆（k=t），重播的時間軸才會一路走到收盤
-            for t in sorted(capital._ticks[c]):
-                f.write(json.dumps({"k": "t", "c": c, "t": t[0], "ms": t[5], "p": t[1], "q": t[2], "b": t[3], "a": t[4]},
-                                   separators=(",", ":")) + "\n")
-    print("存好", path, {c: len(capital._ticks[c]) for c in got}, flush=True)
+        f.write(json.dumps({"k": "meta", "codes": [c], "slots": [c], "names": {c: capital._names.get(c, "")},
+                            "ref": {c: (capital._quotes.get(c) or {}).get("y")}, "t": t0, "backfill": True},
+                           ensure_ascii=False) + "\n")
+        for t in ticks:   # 寫成即時逐筆（k=t），重播的時間軸才會一路走到收盤
+            f.write(json.dumps({"k": "t", "c": c, "t": t[0], "ms": t[5], "p": t[1], "q": t[2], "b": t[3], "a": t[4]},
+                               separators=(",", ":")) + "\n")
+    print("存好", name, capital._names.get(c, ""), len(ticks), "筆", flush=True)
 
 
 if __name__ == "__main__":

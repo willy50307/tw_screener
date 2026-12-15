@@ -430,6 +430,9 @@ def rt_recordings():
 def rt_recording(name):
     try:
         ev = capital.recording(name)
+        cs = set(filter(None, request.args.get("codes", "").split(",")))
+        if cs:   # 重播只勾其中幾檔：別檔的逐筆／五檔不用傳（一段錄影 60MB 上下）
+            ev = [e for e in ev if e.get("k") == "meta" or e.get("c") in cs]
         for e in ev[:1]:   # 重播當沖神器算週轉率要發行股數
             if e.get("k") == "meta":
                 e["shares"] = {c: _shares(c) for c in e.get("codes", [])}

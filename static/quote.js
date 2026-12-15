@@ -112,9 +112,10 @@ let qGrp = (() => { try { return +localStorage.getItem("qGrp") || 0; } catch(e) 
 
 // A／B 組切換按鈕：每組顯示裡面的股票代號
 function qGrpHTML(slots, cur, id){
-  return `<div class="q-grp" id="${id}">` + [0, 1].map(g => {
+  const ng = Math.max(2, Math.ceil(slots.length / Q_N));   // 看盤固定 A、B；重播看選幾檔，每 4 檔一組（A、B、C、D…）
+  return `<div class="q-grp" id="${id}">` + [...Array(ng).keys()].map(g => {
     const cs = slots.slice(g * Q_N, g * Q_N + Q_N).filter(Boolean);
-    return `<button class="btn ${g === cur ? "" : "ghost"}" data-g="${g}">${"AB"[g]} 組 <span class="k">${cs.join("、") || "（空）"}</span></button>`;
+    return `<button class="btn ${g === cur ? "" : "ghost"}" data-g="${g}">${String.fromCharCode(65 + g)} 組 <span class="k">${cs.join("、") || "（空）"}</span></button>`;
   }).join("") + `</div>`;
 }
 
@@ -435,33 +436,89 @@ async function qRecToggle(){
 }
 
 // ===== 錄影重播 =====
+// 「📁 選錄影」小框：左邊日期，右邊那天所有錄到／補抓到的股票，可以勾好幾檔一起重播；每 4 檔一組（A、B、C、D…）
+// 同一檔同一天有好幾段時，用正式錄影（有五檔）優先，其次補抓檔（tools/backfill_ticks.py，只有逐筆）
+let qrList = [], qrDay = "", qrPick = [];
+const qrDayOf = n => n.slice(0, 8);
+const qrMD = d => `${d.slice(4, 6)}/${d.slice(6, 8)}`;
+const qrIsBf = r => r.name.includes("_backfill_");
+function qrStocks(day){   // 這天每一檔 → {code, name, src（錄影檔名）, bf（只有補抓）}
+  const out = {};
+  for (const r of qrList.filter(r => qrDayOf(r.name) === day).sort((a, b) => qrIsBf(a) - qrIsBf(b)))
+    for (const c of r.codes) if (!out[c]) out[c] = {code: c, name: r.names[c] || "", src: r.name, bf: qrIsBf(r)};
+  return Object.values(out);
+}
 async function qReplayList(){
-  const list = await api("/api/rt/recordings");
-  const nm = r => r.codes.map(c => `${r.names[c] || ""}(${c})`).join("、");
-  const when = n => `${n.slice(4, 6)}/${n.slice(6, 8)} ${n.slice(9, 11)}:${n.slice(11, 13)}:${n.slice(13, 15)}`;
+  qrList = await api("/api/rt/recordings");
   // 選錄影、播放、倍速、時間軸、組別全部放在最上面那列（跟標題同一列），下面整個高度給四格
-  $("qHeadCtl").innerHTML = `<div class="qr-ctl"><select id="qrSel" title="選一段錄影">${list.map(r => `<option value="${r.name}">${when(r.name)}　${nm(r)}　${(r.size / 1024).toFixed(0)}KB</option>`).join("")}</select>
-    <button class="btn ghost" id="qrLoad">載入</button><span class="k">${list.length ? "" : "還沒有錄影：到「🔲 四格看盤」按 ● 錄影"}</span>
+  $("qHeadCtl").innerHTML = `<div class="qr-ctl"><span class="qr-pick-wrap"><button class="btn ghost" id="qrPickBtn" title="選日期、勾股票">📁 選錄影 ▾</button>
+      <div class="qr-pick" id="qrPick"></div></span><span class="k" id="qrNow">${qrList.length ? "" : "還沒有錄影：到「🔲 四格看盤」按 ● 錄影"}</span>
     <span class="qr-play" id="qrCtl" style="display:none">
       <button class="btn" id="qrPlay">▶ 播放</button>
       <select id="qrSpeed"><option value="1">1 倍速</option><option value="5">5 倍速</option><option value="20" selected>20 倍速</option><option value="60">60 倍速</option></select>
       <input type="range" id="qrSlider" min="0" max="1" value="0"><b id="qrTime"></b><span id="qrGrp"></span></span></div>`;
   $("qBody").innerHTML = `<div class="qb qb4" id="qb"></div>`;
-  if (!list.length) return;
-  $("qrLoad").onclick = () => qRepLoad($("qrSel").value);
-  qRepLoad(list[0].name);
+  $("qrPickBtn").onclick = e => { e.stopPropagation(); const m = $("qrPick"); m.classList.toggle("open"); if (m.classList.contains("open")) qrPickDraw(); };
+  $("qrPick").onclick = e => e.stopPropagation();
+  if (!qrList.length) return;
+  // 一進來先播最近一段正式錄影（沒有就最近一天的全部股票）
+  const first = qrList.find(r => !qrIsBf(r)) || qrList[0];
+  qrDay = qrDayOf(first.name);
+  const st = qrStocks(qrDay);
+  qrPick = qrIsBf(first) ? st.map(x => x.code) : (first.slots || first.codes).filter(Boolean);
+  qRepLoadPick();
 }
-async function qRepLoad(name){
-  const ev = await api("/api/rt/recording/" + name);
-  const meta = ev.find(e => e.k === "meta"), live = ev.filter(e => e.k === "t" || e.k === "b");
-  const t0 = meta.t, t1 = live.reduce((m, e) => Math.max(m, e.t), t0 + 1);   // 不用 Math.max(...)：筆數太多會爆
-  // 舊錄影沒有 slots（只有 A 組）；五格版（每組 5 格）的錄影換成每組 4 格的位置
-  const slots = [...qSlots4(meta.slots || meta.codes), ...Array(Q_SLOTS).fill("")].slice(0, Q_SLOTS);
-  qRep = {name, meta, ev, slots, t0, t1, t: t0, playing: false, speed: 20, grp: 0};
+function qrPickDraw(){
+  const days = [...new Set(qrList.map(r => qrDayOf(r.name)))].sort().reverse();
+  if (!qrDay) qrDay = days[0];
+  const st = qrStocks(qrDay), segs = qrList.filter(r => qrDayOf(r.name) === qrDay && !qrIsBf(r));
+  const n = qrPick.length;
+  $("qrPick").innerHTML = `<div class="qr-days">${days.map(d => `<div class="qr-day ${d === qrDay ? "on" : ""}" data-d="${d}">📁 ${qrMD(d)} <span class="k">${qrStocks(d).length} 檔</span></div>`).join("")}</div>
+    <div class="qr-right">
+      <div class="qr-segs">${segs.map(r => `<button class="btn ghost" data-seg="${r.name}" title="勾這段錄影的全部股票（照原本格子位置）">● ${r.name.slice(9, 11)}:${r.name.slice(11, 13)} 錄影 ${r.codes.length} 檔</button>`).join("")}
+        <button class="btn ghost" id="qrAll">全選</button><button class="btn ghost" id="qrNone">清除</button></div>
+      <div class="qr-stocks">${st.map(x => { const k = qrPick.indexOf(x.code);
+        return `<label class="qr-stk ${k >= 0 ? "on" : ""}" title="${x.bf ? "補抓：只有逐筆，沒有五檔" : "錄影：逐筆＋五檔"}"><input type="checkbox" data-c="${x.code}" ${k >= 0 ? "checked" : ""}>
+          ${k >= 0 ? `<b class="qr-slot">${String.fromCharCode(65 + (k / Q_N | 0))}${k % Q_N + 1}</b>` : ""}${x.name}(${x.code})${x.bf ? `<span class="qr-bf">補</span>` : ""}</label>`; }).join("") || `<span class="k">這天沒有股票</span>`}</div>
+      <div class="qr-foot"><span class="k">勾選順序就是格子順序，每 4 檔一組：已選 ${n} 檔 → ${Math.ceil(n / Q_N)} 組</span>
+        <button class="btn" id="qrGo" ${n ? "" : "disabled"}>▶ 載入重播</button></div></div>`;
+  const m = $("qrPick");
+  m.querySelectorAll(".qr-day").forEach(d => d.onclick = () => { if (qrDay !== d.dataset.d) { qrDay = d.dataset.d; qrPick = []; } qrPickDraw(); });
+  m.querySelectorAll("[data-c]").forEach(cb => cb.onchange = () => {
+    const c = cb.dataset.c; qrPick = qrPick.filter(x => x !== c); if (cb.checked) qrPick.push(c); qrPickDraw(); });
+  m.querySelectorAll("[data-seg]").forEach(b => b.onclick = () => {
+    const r = qrList.find(x => x.name === b.dataset.seg); qrPick = (r.slots || r.codes).filter(Boolean); qrPickDraw(); });
+  $("qrAll").onclick = () => { qrPick = [...qrPick, ...st.map(x => x.code).filter(c => !qrPick.includes(c))]; qrPickDraw(); };
+  $("qrNone").onclick = () => { qrPick = []; qrPickDraw(); };
+  $("qrGo").onclick = () => { m.classList.remove("open"); qRepLoadPick(); };
+}
+document.addEventListener("click", () => { const m = $("qrPick"); if (m) m.classList.remove("open"); });
+
+// 把勾的股票從各自的錄影檔拿出來，合成一段重播（每檔只留自己的逐筆／五檔）
+async function qRepLoadPick(){
+  if (!qrPick.length) return;
+  qRepPause();
+  const st = Object.fromEntries(qrStocks(qrDay).map(x => [x.code, x]));
+  const codes = qrPick.filter(c => st[c]), bySrc = {};
+  for (const c of codes) (bySrc[st[c].src] = bySrc[st[c].src] || []).push(c);
+  $("qrNow").textContent = `讀取中…（${Object.keys(bySrc).length} 個檔）`;
+  const meta = {k: "meta", codes, names: {}, ref: {}, shares: {}, t: Infinity}, byCode = {};
+  for (const [src, cs] of Object.entries(bySrc)) {
+    const ev = await api("/api/rt/recording/" + src + "?codes=" + cs.join(","));   // 後端會先濾掉別檔（舊版後端整個回傳，這裡再濾一次）
+    const m = ev.find(e => e.k === "meta") || {};
+    meta.t = Math.min(meta.t, m.t || Infinity);
+    for (const c of cs) { meta.names[c] = (m.names || {})[c] || ""; meta.ref[c] = (m.ref || {})[c]; meta.shares[c] = (m.shares || {})[c]; byCode[c] = []; }
+    for (const e of ev) if (byCode[e.c] && cs.includes(e.c)) byCode[e.c].push(e);
+  }
+  let t1 = meta.t + 1;
+  for (const c in byCode) for (const e of byCode[c]) if ((e.k === "t" || e.k === "b") && e.t > t1) t1 = e.t;
+  const slots = [...codes, ...Array(Q_SLOTS).fill("")].slice(0, Math.max(Q_SLOTS, Math.ceil(codes.length / Q_N) * Q_N));
+  qRep = {name: qrDay, meta, byCode, slots, t0: meta.t, t1, t: meta.t, playing: false, speed: 20, grp: 0};
   for (const k in dtSeen) delete dtSeen[k];
+  $("qrNow").textContent = `${qrMD(qrDay)}・${codes.length} 檔`;
   qRepPanes();
   $("qrCtl").style.display = "";
-  const sl = $("qrSlider"); sl.min = t0; sl.max = t1; sl.value = t0;
+  const sl = $("qrSlider"); sl.min = qRep.t0; sl.max = t1; sl.value = qRep.t0;
   sl.oninput = () => { qRep.t = +sl.value; qRepRender(); };
   $("qrPlay").onclick = () => qRep.playing ? qRepPause() : qRepPlay();
   $("qrSpeed").onchange = e => qRep.speed = +e.target.value;
@@ -472,7 +529,7 @@ function qRepPanes(){
   const {slots, grp} = qRep;
   qCharts.forEach(c => c && c.chart.remove()); qCharts = Array(Q_N).fill(null);
   $("qb").innerHTML = [...Array(Q_N).keys()].map(i => qPaneHTML(i, slots[grp * Q_N + i], true)).join("");
-  $("qrGrp").innerHTML = slots.slice(Q_N).some(Boolean) ? qGrpHTML(slots, grp, "qrGrpBtns") : "";
+  $("qrGrp").innerHTML = slots.slice(Q_N).some(Boolean) ? qGrpHTML(slots, grp, "qrGrpBtns") : "";   // 組數 = 勾幾檔 ÷ 4
   $("qrGrp").querySelectorAll("[data-g]").forEach(b => b.onclick = () => { qRep.grp = +b.dataset.g; qRepPanes(); qRepRender(); });
 }
 function qRepPlay(){
@@ -489,13 +546,12 @@ function qRepPlay(){
 }
 function qRepPause(){ if (!qRep) return; qRep.playing = false; clearTimeout(qRep.timer); const b = $("qrPlay"); if (b) b.textContent = "▶ 播放"; }
 function qRepRender(){
-  const {meta, ev, t} = qRep;
+  const {meta, byCode, t} = qRep;
   $("qrTime").textContent = qHM(Math.floor(t), true);
   qRep.slots.slice(qRep.grp * Q_N, qRep.grp * Q_N + Q_N).forEach((code, i) => {
     if (!code) return qPaneDraw(i, null);
     let ticks = [], best5 = null;
-    for (const e of ev) {
-      if (e.c !== code) continue;
+    for (const e of byCode[code] || []) {
       if (e.k === "h") ticks = ticks.concat(e.ticks.filter(x => x[0] <= t));
       else if (e.k === "t" && e.t <= t) ticks.push([e.t, e.p, e.q, e.b, e.a, e.ms]);
       else if (e.k === "b" && e.t <= t) best5 = e;
