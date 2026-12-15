@@ -667,6 +667,29 @@ table.qw th:nth-child(-n+2),table.qw td:nth-child(-n+2){text-align:left}
 .qp .down{color:#00e676}
 .qr-ctl{display:flex;gap:10px;align-items:center;margin-bottom:8px}
 #qrSlider{flex:1;max-width:700px}
+/* 錄影重播：📁 選錄影 小框（左日期、右股票勾選） */
+.qr-pick-wrap{position:relative}
+.qr-pick{display:none;position:absolute;top:110%;left:0;z-index:9500;background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  box-shadow:0 6px 24px rgba(0,0,0,.5);width:860px;max-width:94vw;height:440px;max-height:75vh}
+.qr-pick.open{display:flex}
+.qr-days{width:130px;border-right:1px solid var(--line);overflow:auto;padding:6px 0}
+.qr-day{padding:6px 10px;cursor:pointer;white-space:nowrap}
+.qr-day:hover{background:var(--line)}
+.qr-day.on{background:rgba(41,98,255,.18);color:#fff}
+.qr-day .k{font-size:11px;margin-left:4px}
+.qr-grps{width:170px}
+.qr-bf-box{width:620px;height:auto}
+#qrBfTxt{flex:1;min-height:220px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px;font:13px/1.5 Consolas,"Microsoft JhengHei",monospace}
+.qr-bf-box code{color:#f0b90b}
+.qr-segs b{margin-right:6px}
+.qr-right{flex:1;display:flex;flex-direction:column;min-width:0;padding:8px;gap:8px}
+.qr-segs{display:flex;flex-wrap:wrap;gap:6px}
+.qr-stocks{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px;align-content:start}
+.qr-stk{display:flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid var(--line);border-radius:4px;cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden}
+.qr-stk.on{border-color:var(--accent);background:rgba(41,98,255,.12)}
+.qr-slot{font-size:11px;background:var(--accent);color:#fff;border-radius:3px;padding:0 3px}
+.qr-bf{font-size:10px;color:#f0b90b;border:1px solid #f0b90b;border-radius:3px;padding:0 2px;margin-left:2px}
+.qr-foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
 @media (max-width:1300px){.qp-side{width:280px}}
 
 /* 右上角常用按鈕：群益 API 開關、更新資料、設定（每一頁都看得到） */
@@ -1081,3 +1104,6 @@ body.dt-modex .dt-brk, body.dt-modex label:has(#dtOrig), body.dt-modex .dt-nowcf
 /* 12/15 willy：五格上面的轉弱／竭盡提醒字放大一點（10→11px），高度跟著加一點，顯示的行數不變 */
 .dt-ev,#pageQuote .dt-ev{font-size:11px;max-height:56px}
 #pageQuote .dt-ev .dt-warn{font-size:11px}
+/* 2026-12-15 四格看盤 A~E 五組：組別按鈕裡的代號太長就截斷（滑鼠移上去看全部），控制列維持一排 */
+#pageQuote .q-grp{gap:4px}
+#pageQuote .q-grp .btn .k{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
