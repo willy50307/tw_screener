@@ -586,12 +586,8 @@ async function waveShow(){
       <span class="lu-studies" style="margin-left:10px"><button data-wa="0" class="${!waveAlt ? "on" : ""}">主要劇本</button><button data-wa="1" class="${waveAlt ? "on" : ""}">備選劇本（擴張平台）</button></span>
       <span class="k" style="margin-left:auto">${waveAlt ? "紅虛線＝C 浪目標" : "灰虛線＝整段漲幅的費波南希回檔；綠＝第 4 浪低點；紅實線＝失效價"}</span></div>
       <div id="waveD" style="height:460px"></div></div>
-    <div class="lu-row">
-      <div class="lu-box grow"><div class="lu-title">📈 日K 數浪（主要劇本）</div>${ul(T.daily)}
-        <div class="lu-title" style="margin-top:8px">🔀 備選劇本</div>${ul(T.alt)}</div>
-      <div class="lu-box grow"><div class="lu-title">⏱ 60 分K：高點之後的下跌</div>${ul(T.h60)}</div></div>
-    <div class="lu-box"><div class="lu-title">60 分K（全盤，近 30 個交易日）<span class="k" style="margin-left:8px">綠虛線＝B 浪反彈目標（A 浪的 38.2/50/61.8%）、紫線＝A 浪低點</span></div>
-      <div id="waveH" style="height:400px"></div></div>
+    <div class="lu-box"><div class="lu-title">📈 日K 數浪（主要劇本）</div>${ul(T.daily)}
+      <div class="lu-title" style="margin-top:8px">🔀 備選劇本</div>${ul(T.alt)}</div>
     <div class="lu-row"><div class="lu-box grow"><div class="lu-title">📍 關鍵價位</div>${ul(T.levels)}</div>
       <div class="lu-box grow"><div class="lu-title">⚠ 注意</div>${ul(T.notes)}</div></div>`;
   document.querySelectorAll("#chBody [data-wa]").forEach(b => b.onclick = () => { waveAlt = b.dataset.wa === "1"; waveShow(); });
@@ -635,22 +631,6 @@ function waveCharts(){
   const n = D.bars.length, start = sc.points[0].date;
   const fitD = () => cd.timeScale().setVisibleLogicalRange({from: Math.max(0, D.bars.findIndex(b => b[0] >= start) - 10), to: n + 5});
   fitD(); [80, 400].forEach(ms => setTimeout(fitD, ms));
-  const H = W.h60;
-  if (H) {
-    const {ch: chh, k: kh} = waveChart($("waveH"), H.bars, true);
-    const im = H.impulse;
-    if (im) {
-      LW.createSeriesMarkers(kh, im.marks.map(m => ({time: m.time, position: m.pos, color: "#ffd600", shape: m.pos === "aboveBar" ? "arrowDown" : "arrowUp", text: m.text}))
-        .concat([{time: im.end.time, position: "belowBar", color: "#4fc3f7", shape: "circle", text: "A浪完成"}]).sort((a, b) => a.time - b.time));
-      chh.addSeries(LW.LineSeries, {color: "rgba(255,214,0,.7)", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false})
-        .setData(im.points.map(p => ({time: p.time, value: p.price})));
-      im.b_targets.forEach(x => kh.createPriceLine({price: x.price, color: "#26a69a", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `B ${(x.r * 100).toFixed(1)}%`}));
-      kh.createPriceLine({price: im.end.price, color: "#ab47bc", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "A浪低點"});
-    }
-    const m = H.bars.length, i0 = Math.max(0, H.bars.findIndex(b => b[0] >= H.top.time) - 60);
-    const fitH = () => chh.timeScale().setVisibleLogicalRange({from: i0, to: m + 3});
-    fitH(); [80, 400].forEach(ms => setTimeout(fitH, ms));
-  }
 }
 
 // ---------- 🌊 波浪：上方「最新波浪／細浪」＋主劇本／細浪紀錄（wavelive.py）----------

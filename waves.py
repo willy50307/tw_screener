@@ -156,7 +156,7 @@ def analyze():
     d = d[d["date"] >= "2024-06-01"].reset_index(drop=True)
     piv = zigzag(d, 0.06)
     imps = find_impulses(d, piv, up=True, min_size=0.5)
-    out = {"daily": None, "h60": None}
+    out = {"daily": None}   # 只數日K（60 分K 那段已拿掉）
     last = d.iloc[-1]
     if imps:
         p1 = imps[0]
@@ -186,43 +186,13 @@ def analyze():
                 daily["alt"]["flat"] = {"a_date": d["date"].iloc[a_i], "a_low": float(d.low.iloc[a_i]), "A": A, "B_ratio": B / A,
                                         "c_targets": [{"r": r, "price": top_p - A * r} for r in (1.0, 1.272, 1.618)]}
         out["daily"] = daily
-    # ---------- 60 分K：從日K的頭部之後的走勢 ----------
-    con = connect()
-    h = pd.read_sql("SELECT ts AS date, open, high, low, close FROM intraday WHERE code='TX' AND tf='60' ORDER BY ts", con)
-    con.close()
-    if len(h) > 50 and out["daily"]:
-        h = h.reset_index(drop=True)
-        top_i = int(h.high.idxmax())
-        seg = h.iloc[top_i:].reset_index(drop=True)
-        best = None
-        for pct in (0.015, 0.01, 0.008):
-            pv = zigzag(seg, pct)
-            pv = [["H", 0, float(seg.high.iloc[0])]] + [q for q in pv if q[1] > 0]
-            cand = find_impulses(seg, pv, up=False, min_size=0.03, end_must_be_extreme=False)
-            cand = [c for c in cand if c["idx"][0] == 0]
-            if cand and (best is None or cand[0]["fit"] > best["fit"]):
-                best = cand[0]
-        h60 = {"bars": [[int(r.date), r.open, r.high, r.low, r.close] for r in h.itertuples()], "top": {"time": int(h.date.iloc[top_i]), "price": float(h.high.iloc[top_i])}}
-        if best:
-            ix = [i + top_i for i in best["idx"]]
-            b2 = dict(best, idx=ix)
-            end_i = ix[5]
-            after = h.iloc[end_i:]
-            a_len = best["price"][0] - best["price"][5]
-            h60["impulse"] = {"marks": _wave_marks(h, b2, ["(1)", "(2)", "(3)", "(4)", "(5)"], intraday=True), "ratios": best["ratios"],
-                              "points": [{"time": int(h.date.iloc[i]), "price": p} for i, p in zip(ix, best["price"])], "len": a_len,
-                              "end": {"time": int(h.date.iloc[end_i]), "price": best["price"][5]},
-                              "after_high": float(after.high.max()) if len(after) else None, "after_low": float(after.low.min()) if len(after) else None,
-                              "b_targets": [{"r": r, "price": best["price"][5] + a_len * r} for r in (0.382, 0.5, 0.618)],
-                              "c_targets": [{"r": r, "price": None} for r in (1.0, 1.618)]}
-        out["h60"] = h60
     out["text"] = _narrative(out)
     return out
 
 
 def _narrative(o):
-    D, H = o.get("daily"), o.get("h60")
-    T = {"summary": [], "daily": [], "h60": [], "levels": [], "alt": [], "notes": []}
+    D = o.get("daily")
+    T = {"summary": [], "daily": [], "levels": [], "alt": [], "notes": []}
     if not D:
         return T
     pts, r = D["primary"]["points"], D["primary"]["ratios"]
@@ -238,28 +208,12 @@ def _narrative(o):
     last = D["last"]
     T["summary"].append(f"<b>日K：</b>從 {pts[0]['date'][:7]} 的 {f(pts[0]['price'])} 到 {pts[5]['date']} 的 {f(pts[5]['price'])}，"
                         f"符合完整的<b>上升 5 浪</b>；最新收盤 {f(last['close'])}，離高點 {D['drop']:+.1f}%")
-    if H and H.get("impulse"):
-        im = H["impulse"]
-        ip = im["points"]
-        hi_after = im["after_high"] or im["end"]["price"]
-        b = im["b_targets"]
-        T["h60"] = [f"從高點 {f(ip[0]['price'])} 開始的下跌，60 分K 數得出<b>完整的下跌 5 浪</b>："
-                    + "、".join(f"({k}) {f(p['price'])}" for k, p in enumerate(ip[1:], 1)),
-                    f"第 (3) 浪是第 (1) 浪的 {im['ratios']['r3']:.2f} 倍、第 (5) 浪是第 (1) 浪的 {im['ratios']['r5']:.2f} 倍",
-                    f"下跌 5 浪 = 修正的 <b>A 浪</b>（或更大一級下跌的第 (1) 浪），共跌 {f(im['len'])} 點",
-                    f"A 浪結束後的反彈目前最高 {f(hi_after)}；B 浪常見反彈到 A 浪的 38.2%~61.8%：{f(b[0]['price'])}／{f(b[1]['price'])}／{f(b[2]['price'])}"]
-        T["summary"].append(f"<b>60 分K：</b>從 {f(ip[0]['price'])} 跌到 {f(ip[5]['price'])} 是完整的<b>下跌 5 浪＝A 浪</b>，"
-                            f"目前在 <b>B 浪反彈</b>（反彈目標 {f(b[0]['price'])}~{f(b[2]['price'])}），之後還有 <b>C 浪</b>要跌")
-        a_end = ip[5]["price"]
-        T["levels"] += [f"<b>A 浪低點 {f(a_end)}</b>：B 浪的支撐；跌破代表 C 浪提早開始",
-                        f"B 浪反彈壓力：{f(b[0]['price'])}（38.2%）、{f(b[1]['price'])}（50%）、{f(b[2]['price'])}（61.8%）",
-                        f"C 浪目標（從 B 浪高點算，C＝A）：假設 B 反彈到 50%（{f(b[1]['price'])}）→ C 約 {f(b[1]['price'] - im['len'])}；C＝1.618A → 約 {f(b[1]['price'] - im['len'] * 1.618)}"]
     fa = {x["r"]: x["price"] for x in D["fib_all"]}
     T["levels"] += [f"整段上升 5 浪（{f(pts[0]['price'])}→{f(pts[5]['price'])}）的回檔：23.6% {f(fa[0.236])}、38.2% {f(fa[0.382])}、50% {f(fa[0.5])}",
                     f"<b>第 4 浪低點 {f(pts[4]['price'])}</b>：大級數修正最常見的目標區（回到前一個第 4 浪附近）",
                     f"<b>失效價 {f(pts[5]['price'])}</b>：如果突破這個高點，代表第 5 浪還沒結束（延伸），頭部的說法就不成立"]
     T["summary"].append(f"<b>現在的位置：</b>大級數上升 5 浪可能已在 {pts[5]['date']} 完成，進入像圖中「【5】之後的 A-B-C 修正」；"
-                        f"短線是 A 浪跌完後的 B 浪反彈。若 B 浪反彈無法站回 {f(H['impulse']['b_targets'][2]['price']) if H and H.get('impulse') else '前高'} 之上、再跌破 A 浪低點，C 浪就會展開")
+                        f"突破 {f(pts[5]['price'])} 代表第 5 浪還沒結束，跌向第 4 浪低點 {f(pts[4]['price'])} 是大級數修正最常見的目標")
     al = D.get("alt")
     if al:
         ap = al["points"]
@@ -270,7 +224,7 @@ def _narrative(o):
                             f"現在是 <b>C 浪</b>，目標 C＝A 約 {f(fl['c_targets'][0]['price'])}、C＝1.618A 約 {f(fl['c_targets'][2]['price'])}（比主要劇本更空）")
     T["notes"] = ["波浪理論的數浪有主觀成分，同一段走勢常有多種數法；這裡用固定規則（鐵律＋費波南希比例打分）選出最合理的兩種",
                   "請以「失效價」管理：突破前高＝頭部說法失效；跌破 A 浪低點＝C 浪啟動",
-                  "台指期是近月連續（換月時有價差），60 分K 只有最近 30 個交易日"]
+                  "台指期是近月連續（換月時有價差），只數日K"]
     return T
 
 
@@ -281,5 +235,3 @@ if __name__ == "__main__":
     print(o["daily"]["primary"]["points"])
     if o["daily"].get("alt"):
         print("alt", o["daily"]["alt"]["points"], o["daily"]["alt"].get("flat"))
-    if o["h60"] and o["h60"].get("impulse"):
-        print("h60", o["h60"]["impulse"]["points"])
