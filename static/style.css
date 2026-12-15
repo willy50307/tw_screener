@@ -678,6 +678,9 @@ table.qw th:nth-child(-n+2),table.qw td:nth-child(-n+2){text-align:left}
 .qr-day.on{background:rgba(41,98,255,.18);color:#fff}
 .qr-day .k{font-size:11px;margin-left:4px}
 .qr-grps{width:170px}
+.qr-bf-box{width:620px;height:auto}
+#qrBfTxt{flex:1;min-height:220px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px;font:13px/1.5 Consolas,"Microsoft JhengHei",monospace}
+.qr-bf-box code{color:#f0b90b}
 .qr-segs b{margin-right:6px}
 .qr-right{flex:1;display:flex;flex-direction:column;min-width:0;padding:8px;gap:8px}
 .qr-segs{display:flex;flex-wrap:wrap;gap:6px}

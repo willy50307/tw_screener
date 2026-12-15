@@ -13,6 +13,7 @@ RequestTicks 後群益會把今天全部逐筆回補（OnNotifyHistoryTicksLONG�
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 
@@ -39,7 +40,7 @@ def parse(args):
     for a in args:
         g, _, cs = a.rpartition("=")
         g = g.strip() or "補抓"
-        for i, c in enumerate(x.strip() for x in cs.replace("，", ",").split(",")):
+        for c in re.split(r"[,，、\s]+", cs):
             if c:
                 codes.append(c)
                 GROUPS.setdefault(c, {}).setdefault(g, len([1 for v in GROUPS.values() if g in v]))

@@ -74,6 +74,40 @@ def update_notice_data():
         con.close()
 
 
+# 每日補抓：收盤後把設定裡族群的股票用群益補成錄影檔（tools/backfill_ticks.py 另開程序、另開登入，跟盤中看盤 10 檔互不影響）
+bf_job = {"day": None, "running": False, "last": None, "msg": ""}
+
+
+def _bf_args(text):
+    return [ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
+def run_bf():
+    import subprocess
+    import sys
+    args = _bf_args(settings.load().get("bf_groups"))
+    if not args or bf_job["running"]:
+        return
+    bf_job.update(running=True, msg="補抓中…")
+    log = os.path.join(settings.BASE, "data", "CapitalLog", "backfill", dt.datetime.now().strftime("run_%Y%m%d_%H%M%S.log"))
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    try:
+        with open(log, "w", encoding="utf-8") as f:
+            r = subprocess.run([sys.executable, os.path.join(settings.BASE, "tools", "backfill_ticks.py"), *args], stdout=f,
+                               stderr=subprocess.STDOUT, cwd=settings.BASE, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                               timeout=3600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with open(log, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        ok = sum(1 for x in lines if x.startswith("存好"))
+        bad = [x for x in lines if "沒有逐筆" in x]
+        bf_job["msg"] = f"{dt.datetime.now():%m/%d %H:%M} 補好 {ok} 檔" + (f"，{len(bad)} 檔沒有逐筆" if bad else "") + \
+            ("" if r.returncode == 0 else f"（錯誤：{(lines or ['?'])[-1]}）")
+    except Exception as e:
+        bf_job["msg"] = f"補抓失敗：{type(e).__name__}: {e}"
+    finally:
+        bf_job.update(running=False, last=dt.datetime.now().isoformat(timespec="seconds"))
+
+
 def scheduler():
     """App 開著的時候，每天到設定時間自動更新一次；晚上 7 點後抓籌碼（還沒抓齊就每 30 分鐘再試）"""
     done_today = None
@@ -93,6 +127,11 @@ def scheduler():
                     and options.status()["done"] < now.date().isoformat()):   # 未平倉、履約價、台指期都抓到今天才算完成
                 fut_job["last_try"] = now
                 threading.Thread(target=run_fut, daemon=True).start()
+            bt = p.get("bf_time", "13:35")
+            if (now.weekday() < 5 and p.get("bf_on", True) and bt and bt <= hm < "23:50" and bf_job["day"] != now.date()
+                    and not bf_job["running"] and _bf_args(p.get("bf_groups"))):
+                bf_job["day"] = now.date()
+                threading.Thread(target=run_bf, daemon=True).start()
             if now.weekday() < 5 and hm < "23:50" and not chips_job["running"]:
                 st = None
                 # 晚上 7 點：三大法人＋分點；晚上 10 點：融資券＋借券（各自沒抓齊才每 30 分鐘再試）
@@ -424,6 +463,26 @@ def rt_record():
 @app.get("/api/rt/recordings")
 def rt_recordings():
     return jsonify(capital.recordings())
+
+
+@app.route("/api/rt/bf", methods=["GET", "POST"])
+def rt_bf():
+    """每日補抓設定：族群清單（一行「族群=代號,代號」）、時間、開關；run=1 立刻補"""
+    p = settings.load()
+    if request.method == "POST":
+        body = request.get_json() or {}
+        for k in ("bf_groups", "bf_time", "bf_on"):
+            if k in body:
+                p[k] = body[k]
+        settings.save(p)
+        if body.get("run"):
+            if bf_job["running"]:
+                return jsonify(error="已經在補抓了")
+            bf_job["day"] = dt.date.today()
+            threading.Thread(target=run_bf, daemon=True).start()
+            time.sleep(0.2)
+    return jsonify(groups=p.get("bf_groups", ""), time=p.get("bf_time", "13:35"), on=p.get("bf_on", True),
+                   running=bf_job["running"], msg=bf_job["msg"], last=bf_job["last"])
 
 
 @app.get("/api/rt/recording/<name>")

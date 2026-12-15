@@ -462,7 +462,9 @@ async function qReplayList(){
   qrList = await api("/api/rt/recordings");
   // 選錄影、播放、倍速、時間軸、組別全部放在最上面那列（跟標題同一列），下面整個高度給四格
   $("qHeadCtl").innerHTML = `<div class="qr-ctl"><span class="qr-pick-wrap"><button class="btn ghost" id="qrPickBtn" title="選日期、勾股票">📁 選錄影 ▾</button>
-      <div class="qr-pick" id="qrPick"></div></span><span class="k" id="qrNow">${qrList.length ? "" : "還沒有錄影：到「🔲 四格看盤」按 ● 錄影"}</span>
+      <div class="qr-pick" id="qrPick"></div></span>
+    <span class="qr-pick-wrap"><button class="btn ghost" id="qrBfBtn" title="每天收盤後自動用群益補抓這些族群的股票（盤中看盤 10 檔不受影響）">⚙ 每日補抓</button>
+      <div class="qr-pick qr-bf-box" id="qrBf"></div></span><span class="k" id="qrNow">${qrList.length ? "" : "還沒有錄影：到「🔲 四格看盤」按 ● 錄影"}</span>
     <span class="qr-play" id="qrCtl" style="display:none">
       <button class="btn" id="qrPlay">▶ 播放</button>
       <select id="qrSpeed"><option value="1">1 倍速</option><option value="5">5 倍速</option><option value="20" selected>20 倍速</option><option value="60">60 倍速</option></select>
@@ -470,6 +472,8 @@ async function qReplayList(){
   $("qBody").innerHTML = `<div class="qb qb4" id="qb"></div>`;
   $("qrPickBtn").onclick = e => { e.stopPropagation(); const m = $("qrPick"); m.classList.toggle("open"); if (m.classList.contains("open")) qrPickDraw(); };
   $("qrPick").onclick = e => e.stopPropagation();
+  $("qrBfBtn").onclick = e => { e.stopPropagation(); const m = $("qrBf"); m.classList.toggle("open"); if (m.classList.contains("open")) qrBfDraw(); };
+  $("qrBf").onclick = e => e.stopPropagation();
   if (!qrList.length) return;
   // 一進來先播最近一段正式錄影（沒有就最近一天的全部股票）
   const first = qrList.find(r => !qrIsBf(r)) || qrList[0];
@@ -507,7 +511,31 @@ function qrPickDraw(){
   $("qrNone").onclick = () => { qrPick = []; qrPickDraw(); };
   $("qrGo").onclick = () => { m.classList.remove("open"); qRepLoadPick(); };
 }
-document.addEventListener("click", () => { const m = $("qrPick"); if (m) m.classList.remove("open"); });
+document.addEventListener("click", () => { for (const id of ["qrPick", "qrBf"]) { const m = $(id); if (m) m.classList.remove("open"); } });
+
+// ⚙ 每日補抓：族群清單一行一個「族群=代號,代號」，收盤後（預設 13:35）選股王自己跑 tools/backfill_ticks.py
+async function qrBfDraw(){
+  let j;
+  try { j = await api("/api/rt/bf"); } catch(e) { j = null; }
+  if (!j || j.groups === undefined) { $("qrBf").innerHTML = `<div style="padding:10px">要重開選股王才有這個功能</div>`; return; }
+  $("qrBf").innerHTML = `<div class="qr-right">
+    <div><b>每日補抓族群</b> <span class="k">一行一個族群：<code>族群=代號,代號,代號</code>；同一檔可以放好幾個族群；# 開頭 = 先不補</span></div>
+    <textarea id="qrBfTxt" spellcheck="false" placeholder="AI伺服器=2382,3231,2356&#10;記憶體=2408,2344">${(j.groups || "").replace(/</g, "&lt;")}</textarea>
+    <div class="qr-foot"><span><label><input type="checkbox" id="qrBfOn" ${j.on ? "checked" : ""}> 每個交易日</label>
+        <input type="time" id="qrBfTime" value="${j.time || "13:35"}"> 自動補抓
+        <span class="k" id="qrBfMsg">${j.running ? "補抓中…" : (j.msg || "")}</span></span>
+      <span><button class="btn ghost" id="qrBfSave">存檔</button> <button class="btn" id="qrBfRun" ${j.running ? "disabled" : ""}>存檔並立刻補抓</button></span></div></div>`;
+  const body = run => ({bf_groups: $("qrBfTxt").value, bf_time: $("qrBfTime").value, bf_on: $("qrBfOn").checked, run});
+  $("qrBfSave").onclick = async () => { await post("/api/rt/bf", body(false)); $("qrBfMsg").textContent = "已存"; };
+  $("qrBfRun").onclick = async () => {
+    const r = await post("/api/rt/bf", body(true));
+    if (r && r.error) return alert(r.error);
+    $("qrBfMsg").textContent = "補抓中…（每 10 檔約 1 分鐘）"; $("qrBfRun").disabled = true;
+    const poll = async () => { const k = await api("/api/rt/bf"); if (k.running) return setTimeout(poll, 5000);
+      $("qrBfMsg").textContent = k.msg; $("qrBfRun").disabled = false; qrList = await api("/api/rt/recordings"); };
+    setTimeout(poll, 5000);
+  };
+}
 
 // 把勾的股票從各自的錄影檔拿出來，合成一段重播（每檔只留自己的逐筆／五檔）
 async function qRepLoadPick(){
