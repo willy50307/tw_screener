@@ -442,20 +442,25 @@ async function qRecToggle(){
 let qrList = [], qrDay = "", qrGrpK = "", qrPick = [];
 const qrDayOf = n => n.slice(0, 8);
 const qrMD = d => `${d.slice(4, 6)}/${d.slice(6, 8)}`;
-const qrIsBf = r => r.name.includes("_backfill_");
+const qrIsBf = r => r.name.includes("_backfill_");                 // 群益補抓：只有逐筆
+const qrIsHist = r => r.name.includes("_hist_");                   // 歷史資料（朋友 RIDGE 檔轉的）：逐筆＋五檔
+const qrIsGrp = r => qrIsBf(r) || qrIsHist(r);                     // 照族群分的檔；其他 = 盤中看盤錄影（當日關注）
+const qrRank = r => qrIsBf(r) ? 2 : qrIsHist(r) ? 1 : 0;           // 同一檔有好幾份：看盤錄影 > 歷史資料 > 補抓
 function qrStocks(day){   // 這天每一檔 → {code, name, src（錄影檔名）, bf（只有補抓）}
   const out = {};
-  for (const r of qrList.filter(r => qrDayOf(r.name) === day).sort((a, b) => qrIsBf(a) - qrIsBf(b)))
+  for (const r of qrList.filter(r => qrDayOf(r.name) === day).sort((a, b) => qrRank(a) - qrRank(b)))
     for (const c of r.codes) if (!out[c]) out[c] = {code: c, name: r.names[c] || "", src: r.name, bf: qrIsBf(r)};
   return out;
 }
 function qrGroups(day){   // [{k, name, codes}]：正式錄影一段一組（照格子順序），補抓照族群
   const rs = qrList.filter(r => qrDayOf(r.name) === day), out = [], bf = {};
-  const recs = rs.filter(r => !qrIsBf(r)).sort((a, b) => a.name < b.name ? -1 : 1);   // 盤中看盤錄的那幾檔 = 當日關注（一天錄好幾段就分開列）
+  const recs = rs.filter(r => !qrIsGrp(r)).sort((a, b) => a.name < b.name ? -1 : 1);   // 盤中看盤錄的那幾檔 = 當日關注（一天錄好幾段就分開列）
   for (const r of recs)
     out.push({k: "rec:" + r.name, name: "⭐ 當日關注" + (recs.length > 1 ? ` ${r.name.slice(9, 11)}:${r.name.slice(11, 13)}` : ""), codes: (r.slots || r.codes).filter(Boolean)});
-  for (const r of rs.filter(qrIsBf)) for (const [g, i] of Object.entries(r.groups || {"補抓": 0})) (bf[g] = bf[g] || []).push([i, r.codes[0]]);
-  for (const g of Object.keys(bf).sort((a, b) => (a === "補抓") - (b === "補抓") || a.localeCompare(b, "zh-Hant")))
+  for (const r of rs.filter(qrIsGrp)) for (const [g, i] of Object.entries(r.groups || {[qrIsHist(r) ? "歷史資料" : "補抓"]: 0})) (bf[g] = bf[g] || []).push([i, r.codes[0]]);
+  // 排序：⭐ 當日關注（上面已放）→ 歷史資料 → 其他族群 → 補抓（沒指定族群的）
+  const gRank = g => g === "歷史資料" ? 0 : g === "補抓" ? 2 : 1;
+  for (const g of Object.keys(bf).sort((a, b) => gRank(a) - gRank(b) || a.localeCompare(b, "zh-Hant")))
     out.push({k: "g:" + g, name: g, codes: bf[g].sort((a, b) => a[0] - b[0]).map(x => x[1])});
   return out;
 }
@@ -477,10 +482,9 @@ async function qReplayList(){
   $("qrBf").onclick = e => e.stopPropagation();
   if (!qrList.length) return;
   // 一進來先播最近一段正式錄影（沒有就最近一天的全部股票）
-  const first = qrList.find(r => !qrIsBf(r)) || qrList[0];
+  const first = qrList.find(r => !qrIsGrp(r)) || qrList[0];
   qrDay = qrDayOf(first.name);
-  const st = qrStocks(qrDay);
-  qrPick = qrIsBf(first) ? st.map(x => x.code) : (first.slots || first.codes).filter(Boolean);
+  qrPick = qrIsGrp(first) ? (qrGroups(qrDay)[0] || {codes: []}).codes.slice(0, Q_SLOTS) : (first.slots || first.codes).filter(Boolean);
   qRepLoadPick();
 }
 function qrPickDraw(){
