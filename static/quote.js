@@ -437,7 +437,7 @@ async function qRecToggle(){
 
 // ===== 錄影重播 =====
 // 「📁 選錄影」小框：日期 → 族群 → 個股，個股可以跨族群勾好幾檔一起重播；每 4 檔一組（A、B、C、D…）
-// 族群 = 那天每段正式錄影（看盤錄的那幾檔）＋補抓時指定的族群（tools/backfill_ticks.py 族群=代號,代號；沒指定歸「補抓」）
+// 族群 = 那天每段正式錄影（看盤錄的那幾檔，叫「當日關注」）＋補抓時指定的族群（tools/backfill_ticks.py 族群=代號,代號；沒指定歸「補抓」）
 // 同一檔同一天有好幾段時，用正式錄影（有五檔）優先，其次補抓檔（只有逐筆）
 let qrList = [], qrDay = "", qrGrpK = "", qrPick = [];
 const qrDayOf = n => n.slice(0, 8);
@@ -451,8 +451,9 @@ function qrStocks(day){   // 這天每一檔 → {code, name, src（錄影檔名
 }
 function qrGroups(day){   // [{k, name, codes}]：正式錄影一段一組（照格子順序），補抓照族群
   const rs = qrList.filter(r => qrDayOf(r.name) === day), out = [], bf = {};
-  for (const r of rs.filter(r => !qrIsBf(r)).sort((a, b) => a.name < b.name ? -1 : 1))
-    out.push({k: "rec:" + r.name, name: `● ${r.name.slice(9, 11)}:${r.name.slice(11, 13)} 看盤錄影`, codes: (r.slots || r.codes).filter(Boolean)});
+  const recs = rs.filter(r => !qrIsBf(r)).sort((a, b) => a.name < b.name ? -1 : 1);   // 盤中看盤錄的那幾檔 = 當日關注（一天錄好幾段就分開列）
+  for (const r of recs)
+    out.push({k: "rec:" + r.name, name: "⭐ 當日關注" + (recs.length > 1 ? ` ${r.name.slice(9, 11)}:${r.name.slice(11, 13)}` : ""), codes: (r.slots || r.codes).filter(Boolean)});
   for (const r of rs.filter(qrIsBf)) for (const [g, i] of Object.entries(r.groups || {"補抓": 0})) (bf[g] = bf[g] || []).push([i, r.codes[0]]);
   for (const g of Object.keys(bf).sort((a, b) => (a === "補抓") - (b === "補抓") || a.localeCompare(b, "zh-Hant")))
     out.push({k: "g:" + g, name: g, codes: bf[g].sort((a, b) => a[0] - b[0]).map(x => x[1])});
