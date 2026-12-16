@@ -681,7 +681,7 @@ def save_settings():
         chips._cache.clear()
     if [p.get(k) for k in cap] != cap_old:   # 帳號或開關改了 → 重新登入群益
         capital.start()
-    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days", "dc_on", "dc_webhook", "dc_modes", "dc_cool", "dc_sell", "dc_tx_filter"} - set(cap):   # 只改這些不用重新選股
+    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days", "dc_on", "dc_webhook", "dc_modes", "dc_cool", "dc_sell", "dc_tx_filter", "dc_replay"} - set(cap):   # 只改這些不用重新選股
         engine.screen()
     return jsonify(ok=True)
 
@@ -695,6 +695,21 @@ def dc_status():
         ms = []
         dcnotify.status["msg"] = str(e)
     return jsonify(modes=ms, **dcnotify.status)
+
+
+@app.post("/api/dc/replay")
+def dc_replay():
+    """錄影重播亮竭盡（網頁送來）：設定頁有勾「重播也推」才轉到 Discord，訊息標重播測試"""
+    p = settings.load()
+    b = request.get_json() or {}
+    if not (p.get("dc_on") and p.get("dc_replay") and p.get("dc_webhook")):
+        return jsonify(ok=False, msg="沒勾重播也推")
+    if b.get("side") != "o" and not p.get("dc_sell"):
+        return jsonify(ok=False, msg="賣盤竭盡沒勾")
+    e = {"t": int(b.get("t") or 0), "side": b.get("side"), "p": float(b.get("p") or 0)}
+    txt = "🎬 重播測試（送出 " + dt.datetime.now().strftime("%H:%M:%S") + "）\n" + dcnotify._fmt(b.get("code", ""), b.get("name", ""), b.get("mode", ""), e, b.get("ref"))
+    ok, msg = dcnotify.send(p["dc_webhook"], txt)
+    return jsonify(ok=ok, msg=msg)
 
 
 @app.post("/api/dc/test")

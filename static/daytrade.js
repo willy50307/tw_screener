@@ -968,6 +968,8 @@ function dtDraw(i, p, now){
     if (first || now - e.t > 20) continue;
     dtLog.unshift({txt: dtEvTxt(e, nm) + (e.muted ? `（${e.muted}・不叫）` : ""), cls: dtEvCls(e)});
     if (e.kind === "rest" || e.muted) continue;   // 休息、被交叉過濾擋掉的：只記一筆，不叫不閃
+    if (p.now != null && e.kind === "exh") fetch("/api/dc/replay", {method: "POST", headers: {"Content-Type": "application/json"},   // 錄影重播：設定頁勾「重播也推」時送到 Discord（測時間差用）
+      body: JSON.stringify({code: p.code, name: p.name || "", mode: e.mode || dtMode().name, side: e.side, p: e.p, t: e.t, ref: p.ref || null})}).catch(() => {});
     const kd = e.kind === "weak" ? "stall" : e.kind;
     ring = ring === "exh" ? ring : ring === "big" && kd !== "exh" ? ring : kd;
   }

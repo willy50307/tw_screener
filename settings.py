@@ -61,7 +61,8 @@ DEFAULTS = {
     "dc_modes": ["p13", "p13a"],
     "dc_cool": 10,               # 同一檔同一模式幾分鐘內只推一次
     "dc_sell": False,            # 賣盤竭盡也推
-    "dc_tx_filter": False,       # 台指期站上開盤價、或離低點拉超過 2% 時不推買盤竭盡
+    "dc_tx_filter": False,
+    "dc_replay": False,          # 錄影重播亮竭盡也推（測試用，訊息標「重播測試」）       # 台指期站上開盤價、或離低點拉超過 2% 時不推買盤竭盡
     # 系統
     "auto_update_time": "15:30", # 每天自動更新時間（空白 = 不自動）
     "chart_days": 160,

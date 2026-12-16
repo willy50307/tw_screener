@@ -274,6 +274,7 @@
       <label>同一檔同一模式冷卻（分鐘）<input type="number" name="dc_cool" min="0" max="240"></label>
       <label class="chk"><input type="checkbox" name="dc_sell"> 賣盤竭盡也推</label>
       <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="dc_tx_filter"> 台指期濾網：台指期站上今天開盤價、或離今天低點拉超過 2% 時不推買盤竭盡</label>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="dc_replay"> 錄影重播亮竭盡也推（測試時間差用，訊息標「重播測試」；推的是重播畫面選的模式）</label>
       <div class="k" style="grid-column:1/-1"><button type="button" id="dcTest" class="btn ghost">送測試訊息</button> <span id="dcStatus">—</span></div>
     </fieldset>
     <fieldset><legend>系統</legend>
