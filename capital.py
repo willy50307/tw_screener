@@ -511,6 +511,9 @@ def record_status():
     return {"on": _rec["file"] is not None, "name": _rec["name"], "codes": _rec["codes"], "start": _rec["start"], "n": _rec["n"]}
 
 
+_REC_META = {}
+
+
 def recordings():
     if not os.path.isdir(REC_DIR):
         return []
@@ -519,11 +522,19 @@ def recordings():
         if fn.endswith(".jsonl"):
             p = os.path.join(REC_DIR, fn)
             try:
+                st = os.stat(p)
+                key = (st.st_mtime, st.st_size)
+                hit = _REC_META.get(fn)
+                if hit and hit[0] == key:
+                    out.append(hit[1])
+                    continue
                 with open(p, encoding="utf-8") as f:
                     meta = json.loads(f.readline())
             except Exception:
                 continue
-            out.append({"name": fn[:-6], "codes": meta.get("codes", []), "slots": meta.get("slots"), "groups": meta.get("groups"), "names": meta.get("names", {}), "size": os.path.getsize(p)})
+            item = {"name": fn[:-6], "codes": meta.get("codes", []), "slots": meta.get("slots"), "groups": meta.get("groups"), "names": meta.get("names", {}), "size": st.st_size}
+            _REC_META[fn] = (key, item)   # 錄影檔幾千個（歷史明細），meta 記起來，檔案沒變就不重讀
+            out.append(item)
     return out
 
 

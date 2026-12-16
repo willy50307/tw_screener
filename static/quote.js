@@ -445,7 +445,7 @@ let qrList = [], qrDay = "", qrGrpK = "", qrPick = [];
 const qrDayOf = n => n.slice(0, 8);
 const qrMD = d => `${d.slice(4, 6)}/${d.slice(6, 8)}`;
 const qrIsBf = r => r.name.includes("_backfill_");                 // 群益補抓：只有逐筆
-const qrIsHist = r => r.name.includes("_hist_");                   // 歷史資料（朋友 RIDGE 檔轉的）：逐筆＋五檔
+const qrIsHist = r => r.name.includes("_hist_");                   // 朋友 RIDGE 檔轉的：歷史資料＝0050 逐筆＋五檔、歷史明細＝永豐歷史逐筆＋最佳一檔
 const qrIsGrp = r => qrIsBf(r) || qrIsHist(r);                     // 照族群分的檔；其他 = 盤中看盤錄影（當日關注）
 const qrRank = r => qrIsBf(r) ? 2 : qrIsHist(r) ? 1 : 0;           // 同一檔有好幾份：看盤錄影 > 歷史資料 > 補抓
 function qrStocks(day){   // 這天每一檔 → {code, name, src（錄影檔名）, bf（只有補抓）}
@@ -461,7 +461,7 @@ function qrGroups(day){   // [{k, name, codes}]：正式錄影一段一組（照
     out.push({k: "rec:" + r.name, name: "⭐ 當日關注" + (recs.length > 1 ? ` ${r.name.slice(9, 11)}:${r.name.slice(11, 13)}` : ""), codes: (r.slots || r.codes).filter(Boolean)});
   for (const r of rs.filter(qrIsGrp)) for (const [g, i] of Object.entries(r.groups || {[qrIsHist(r) ? "歷史資料" : "補抓"]: 0})) (bf[g] = bf[g] || []).push([i, r.codes[0]]);
   // 排序：⭐ 當日關注（上面已放）→ 歷史資料 → 其他族群 → 補抓（沒指定族群的）
-  const gRank = g => g === "歷史資料" ? 0 : g === "補抓" ? 2 : 1;
+  const gRank = g => g === "歷史資料" || g === "歷史明細" ? 0 : g === "補抓" ? 2 : 1;
   for (const g of Object.keys(bf).sort((a, b) => gRank(a) - gRank(b) || a.localeCompare(b, "zh-Hant")))
     out.push({k: "g:" + g, name: g, codes: bf[g].sort((a, b) => a[0] - b[0]).map(x => x[1])});
   return out;
