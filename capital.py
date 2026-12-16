@@ -34,6 +34,8 @@ _names = {}             # code -> 股票名稱
 _want = set()           # 要訂即時報價的股票（最多 100）
 _groups = {}            # 會整組換掉的報價訂閱（例如期貨看盤：name -> set）；跟 _want 合起來最多 100
 _pinned = []            # 「即時報價」四格看盤固定訂的逐筆（不會被走勢圖擠掉）
+_req = {}               # code -> 最近一次有人要這檔逐筆的時間（看盤右邊那格、K線接今天的分K 每 1~3 秒會再要一次）
+REQ_HOLD = 15           # 15 秒內還有人在要的逐筆不退訂：兩個畫面搶最後一個名額時不會互踢
 rc = {}                 # 最近一次訂閱的回傳值（代號或 "stocks" -> 回傳）
 _flist = {}             # 期貨商品檔：期交所代碼（TXFK6）-> 群益代碼（TX00…），連上後抓一次
 _olist = {}             # 選擇權商品檔（臺指 TX 開頭）：群益代碼（TXU46000K6，不帶 AM = 含夜盤）-> 到期日 YYYYMMDD
@@ -292,10 +294,15 @@ def _run():
                 elif kind == "stocks":   # 只有一頁（固定帶 1），最多 100 檔，每次帶完整清單
                     rc["stocks"] = quote.SKQuoteLib_RequestStocks(1, ",".join(_all_want()))
                 elif kind == "ticks" and arg not in page:
-                    if len(page) >= MAX_TICKS:   # 滿了：退掉最早訂、而且不是四格看盤的那檔
-                        old = next((c for c in page if c not in _pinned), None)
-                        if old is None:
+                    if len(page) >= MAX_TICKS:   # 滿了：退掉最久沒人要、而且不是四格看盤固定的那檔
+                        # 2026-12-16：原本退「最早訂的」，看盤右邊的台指期（TX12）跟K線接今天用的 TX00 搶同一個名額，
+                        # 每秒互踢一次；每次重訂都會把逐筆清掉、群益再從頭回補 → 台指期走勢、明細一直亂跳。
+                        # 改成 15 秒內還有人在要的都不退；真的沒空位就先不訂，等別檔沒人要了再說
+                        now = time.time()
+                        free = [c for c in page if c not in _pinned and (arg in _pinned or now - _req.get(c, 0) > REQ_HOLD)]   # 四格看盤要的優先
+                        if not free:
                             continue
+                        old = min(free, key=lambda c: _req.get(c, 0))
                         quote.SKQuoteLib_CancelRequestTicks(old)
                         n = page.pop(old)
                     else:
@@ -394,13 +401,14 @@ def subscribe_group(name, codes):
 
 
 def subscribe_ticks(code):
+    _req[code] = time.time()
     with _lock:
         _cmd.append(("ticks", code))
 
 
 def pin(codes):
-    """四格看盤：固定訂這幾檔的逐筆＋五檔（最多 MAX_TICKS-1 檔，留一個給看盤／個股走勢圖）"""
-    _pinned[:] = [c for c in codes if c][:MAX_TICKS - 1]
+    """四格看盤：固定訂這幾檔的逐筆＋五檔（最多 MAX_TICKS-2 檔＝正在看的組＋下一組，留兩個給看盤右邊那格、K線接今天的 TX00）"""
+    _pinned[:] = [c for c in codes if c][:MAX_TICKS - 2]
     for c in _pinned:
         subscribe_ticks(c)
 
@@ -515,7 +523,7 @@ def recordings():
                     meta = json.loads(f.readline())
             except Exception:
                 continue
-            out.append({"name": fn[:-6], "codes": meta.get("codes", []), "names": meta.get("names", {}), "size": os.path.getsize(p)})
+            out.append({"name": fn[:-6], "codes": meta.get("codes", []), "slots": meta.get("slots"), "groups": meta.get("groups"), "names": meta.get("names", {}), "size": os.path.getsize(p)})
     return out
 
 
