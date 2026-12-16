@@ -208,7 +208,7 @@ def loop():
         except Exception as e:
             status["msg"] = f"錯誤：{e}"
             _log("loop 錯誤：" + traceback.format_exc()[-500:])
-        time.sleep(5 - time.time() % 5 + 0.3)   # 每格（5 秒）走完後算
+        time.sleep(5 - time.time() % 5 + 1.2)   # 每格（5 秒）走完後 1.2 秒算：now = 秒數 - 1 剛好等於格子結束（跟網頁同一秒算到）
 
 
 def start(names=None):
