@@ -267,6 +267,15 @@
       <div class="k" style="grid-column:1/-1">目前狀態：<b id="capStatus">—</b></div>
       <div class="k" style="grid-column:1/-1">需要先在群益官網申請 API 權限、安裝 SKCOM 元件，並在這台電腦匯入憑證。</div>
     </fieldset>
+    <fieldset><legend>竭盡燈號推播到手機（Discord）</legend>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="dc_on"> 開啟：四格看盤那幾檔亮「買盤竭盡」就推到 Discord（不用開著即時報價頁，選股王開著＋群益連線就好）</label>
+      <label style="grid-column:1/-1">Discord webhook 網址（只存在這台電腦）<input type="password" name="dc_webhook" autocomplete="off" placeholder="https://discord.com/api/webhooks/..."></label>
+      <div style="grid-column:1/-1"><span class="k">要推的模式：</span><span id="dcModes" class="k">載入中…</span></div>
+      <label>同一檔同一模式冷卻（分鐘）<input type="number" name="dc_cool" min="0" max="240"></label>
+      <label class="chk"><input type="checkbox" name="dc_sell"> 賣盤竭盡也推</label>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="dc_tx_filter"> 台指期濾網：台指期站上今天開盤價、或離今天低點拉超過 2% 時不推買盤竭盡</label>
+      <div class="k" style="grid-column:1/-1"><button type="button" id="dcTest" class="btn ghost">送測試訊息</button> <span id="dcStatus">—</span></div>
+    </fieldset>
     <fieldset><legend>系統</legend>
       <label>每天自動更新時間 <input type="time" name="auto_update_time"></label>
       <label>K 線顯示根數 <input type="number" name="chart_days" min="30" max="1000"></label>

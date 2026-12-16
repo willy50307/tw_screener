@@ -32,6 +32,7 @@ import ptt
 import settings
 import stats
 import notice
+import dcnotify
 from data import connect, update_prices
 import engine as engine_mod
 from engine import Engine
@@ -222,6 +223,7 @@ def state():
     p["ai_key"] = "********" if p.get("ai_key") else ""   # 不把金鑰傳到網頁
     p["finmind_token"] = "********" if p.get("finmind_token") else ""
     p["capital_pwd"] = "********" if p.get("capital_pwd") else ""
+    p["dc_webhook"] = "********" if p.get("dc_webhook") else ""
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "backfill_status.json"), encoding="utf-8") as f:
             backfill = json.load(f)
@@ -670,7 +672,7 @@ def save_settings():
     cap = ("capital_enabled", "capital_id", "capital_pwd")
     cap_old = [p.get(k) for k in cap]
     for k, v in body.items():
-        if k in ("ai_key", "finmind_token", "capital_pwd") and v == "********":
+        if k in ("ai_key", "finmind_token", "capital_pwd", "dc_webhook") and v == "********":
             continue
         if k in settings.DEFAULTS:
             p[k] = v
@@ -679,9 +681,32 @@ def save_settings():
         chips._cache.clear()
     if [p.get(k) for k in cap] != cap_old:   # 帳號或開關改了 → 重新登入群益
         capital.start()
-    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days"} - set(cap):   # 只改這些不用重新選股
+    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days", "dc_on", "dc_webhook", "dc_modes", "dc_cool", "dc_sell", "dc_tx_filter"} - set(cap):   # 只改這些不用重新選股
         engine.screen()
     return jsonify(ok=True)
+
+
+@app.get("/api/dc")
+def dc_status():
+    """Discord 推播：狀態＋可以勾的竭盡模式"""
+    try:
+        ms = dcnotify._mode_cache()
+    except Exception as e:
+        ms = []
+        dcnotify.status["msg"] = str(e)
+    return jsonify(modes=ms, **dcnotify.status)
+
+
+@app.post("/api/dc/test")
+def dc_test():
+    """送一則測試訊息；body.url 有填（不是 ********）就用它，不然用存好的"""
+    url = ((request.get_json() or {}).get("url") or "").strip()
+    if not url or url == "********":
+        url = settings.load().get("dc_webhook") or ""
+    if not url:
+        return jsonify(ok=False, msg="還沒填 webhook 網址")
+    ok, msg = dcnotify.send(url, "✅ 選股王測試推播：當沖神器竭盡燈號會推到這裡（" + dt.datetime.now().strftime("%m/%d %H:%M:%S") + "）")
+    return jsonify(ok=ok, msg=msg)
 
 
 @app.post("/api/watch/<code>")
@@ -1456,6 +1481,7 @@ def shutdown():
 
 threading.Thread(target=startup, daemon=True).start()
 threading.Thread(target=scheduler, daemon=True).start()
+dcnotify.start(_names_of)   # 當沖神器竭盡燈號推播到 Discord（設定頁開關）
 capital.start()
 
 if __name__ == "__main__":

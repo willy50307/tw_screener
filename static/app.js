@@ -301,7 +301,23 @@ $("btnSettings").onclick = () => {
     if (el.type === "checkbox") el.checked = !!p[el.name]; else el.value = p[el.name];
   }
   fetch("/api/capital").then(r => r.json()).then(c => $("capStatus").textContent = c.msg).catch(() => {});
+  dcLoad(p);
   $("dlg").showModal();
+};
+// 竭盡燈號推播（Discord）：模式勾選從後端拿（跟當沖神器同一份 DT_MODES）、測試按鈕、狀態
+function dcLoad(p){
+  fetch("/api/dc").then(r => r.json()).then(j => {
+    const on = new Set(p.dc_modes || []);
+    $("dcModes").innerHTML = j.modes.length ? j.modes.map(([k, nm]) =>
+      `<label class="chk" style="display:inline-flex;margin:2px 10px 2px 0"><input type="checkbox" data-dcmode="${k}" ${on.has(k) ? "checked" : ""}> ${nm}</label>`).join("")
+      : `<span class="down">${j.msg}</span>`;
+    $("dcStatus").textContent = `狀態：${j.msg}；今天已推 ${j.sent} 則${j.last ? "，最近：" + j.last : ""}`;
+  }).catch(() => $("dcModes").textContent = "讀不到模式清單");
+}
+$("dcTest").onclick = async () => {
+  $("dcStatus").textContent = "送出中…";
+  const j = await post("/api/dc/test", {url: $("form").elements.dc_webhook.value}).catch(() => ({msg: "送不出去"}));
+  $("dcStatus").textContent = (j.ok ? "✅ " : "❌ ") + j.msg + (j.ok ? "，去手機 Discord 看有沒有收到" : "");
 };
 $("btnCancel").onclick = () => $("dlg").close();
 $("form").onsubmit = async e => {
@@ -309,8 +325,10 @@ $("form").onsubmit = async e => {
   const body = {strategies: {}};
   for (const el of $("form").elements) {
     if (el.dataset.strat) body.strategies[el.dataset.strat] = el.checked;
+    else if (el.dataset.dcmode) { if (el.checked) (body.dc_modes = body.dc_modes || []).push(el.dataset.dcmode); }
     else if (el.name) body[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" || el.dataset.num ? Number(el.value) : el.value;
   }
+  if (document.querySelector("[data-dcmode]") && !body.dc_modes) body.dc_modes = [];
   $("dlg").close();
   $("status").textContent = "重新選股中…";
   await post("/api/settings", body);
