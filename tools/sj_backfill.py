@@ -2,7 +2,8 @@
 名單 = 設定裡的每日補抓族群（bf_groups）。從指定日期往回抓到 2020-03-02，已經有的檔案跳過（可以隨時中斷、重跑接著抓）。
 - 只收報價，不下單。金鑰從 data/settings.json 讀，不印出。
 - 盤中（平日 08:30~13:45）不抓：永豐盤中 ticks 只能查 10 次，留給選股王。
-- 每天流量 500MB（08:00 歸零）：剩不到 RESERVE 就停，等到隔天 13:45 再接著抓，一直到抓完。
+- 每天流量 500MB（08:00 歸零）：剩不到 RESERVE 就結束；選股王每天群益補抓跑完後會再叫一次，接著抓。
+- 今天的：等選股王的群益每日補抓（13:35）跑完，群益抓不到的才用永豐補。
 - 內外盤用永豐的 tick_type（跟 sinopac.py 一樣的換算）。
 
 用法：pythonw tools/sj_backfill.py [從哪天往回，預設 2026-12-14]
@@ -22,6 +23,7 @@ RESERVE = 25 * 1024 * 1024    # 流量留 25MB 給選股王盤中用
 REC_DIR = os.path.join(settings.BASE, "data", "recordings")
 LOG = os.path.join(settings.BASE, "data", "CapitalLog", "backfill", "sj_backfill.log")
 GROUPS = {}
+_lockf = None
 
 
 def log(*a):
@@ -98,6 +100,25 @@ def wait_until_ok():
         time.sleep(60)
 
 
+def wait_capital_bf():
+    """選股王的群益每日補抓（13:35）還沒跑完就等：當天的先讓群益抓，群益抓不到的永豐再補"""
+    import urllib.request
+    p = settings.load()
+    if not p.get("bf_on", True):
+        return
+    bt = p.get("bf_time") or "13:35"
+    while True:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:5288/api/rt/bf", timeout=5) as r:
+                running = json.loads(r.read()).get("running")
+        except Exception:
+            return   # 選股王沒開：不等
+        late = (dt.datetime.now() - dt.timedelta(minutes=5)).strftime("%H:%M") >= bt
+        if late and not running:
+            return
+        time.sleep(30)
+
+
 def login():
     import shioaji as sj
     p = settings.load()
@@ -115,15 +136,26 @@ def remaining(api):
 
 
 def main():
-    start = next((a for a in sys.argv[1:] if not a.startswith("--")), "2026-12-14")
+    start = next((a for a in sys.argv[1:] if not a.startswith("--")), dt.date.today().isoformat())
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     codes = parse(settings.load().get("bf_groups"))
     con = sqlite3.connect(os.path.join(settings.BASE, "data", "stocks.db"))
     traded = set(con.execute("SELECT code, date FROM prices WHERE date BETWEEN ? AND ? AND volume > 0", (FIRST, start)))   # 那天有成交才抓（還沒上市的不浪費次數）
-    todo = [(d, c) for d in days(start) for c in codes if (c, d) in traded
-            and not os.path.exists(os.path.join(REC_DIR, d.replace("-", "") + "_backfill_" + c + ".jsonl"))]
+    todo = [(d, c) for d in days(start) for c in codes if (c, d) in traded]
+    now = dt.datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    if now.weekday() < 5 and now.strftime("%H:%M") >= "08:30" and start >= today and not any(d == today for d, _ in todo):   # 今天：群益每日補抓先抓，抓不到的才由永豐補
+        todo = [(today, c) for c in codes] + todo
+    todo = [(d, c) for d, c in todo if not os.path.exists(os.path.join(REC_DIR, d.replace("-", "") + "_backfill_" + c + ".jsonl"))]
     if "--dry" in sys.argv:
         print(len(codes), "檔", len(days(start)), "天", len(todo), "檔次", todo[:3], todo[-2:])
+        return
+    import msvcrt   # 只能跑一個（選股王每天會叫一次；已經在跑就直接結束）
+    global _lockf
+    _lockf = open(LOG + ".lock", "a+")
+    try:
+        msvcrt.locking(_lockf.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
         return
     log(f"開始：{len(codes)} 檔，從 {start} 往回，待抓 {len(todo)} 檔次")
     i = 0
@@ -143,11 +175,17 @@ def main():
                     break
                 rem = remaining(api)
                 if rem is not None and rem < RESERVE:
-                    log(f"今天流量用完（剩 {rem // 1048576} MB），抓到 {todo[i - 1][0] if i else start}；明天 13:45 接著抓")
-                    nxt = (dt.datetime.now() + dt.timedelta(days=1)).replace(hour=13, minute=46, second=0)
-                    time.sleep(max(60, (nxt - dt.datetime.now()).total_seconds()))
-                    break
+                    log(f"今天流量用完（剩 {rem // 1048576} MB），抓到 {todo[i - 1][0] if i else start}；明天群益補抓完後選股王會再叫我")
+                    return
                 d, c = todo[i]
+                if d == dt.date.today().isoformat() and cur != d:
+                    wait_capital_bf()
+                    if os.path.exists(os.path.join(REC_DIR, d.replace("-", "") + "_backfill_" + c + ".jsonl")):
+                        i += 1   # 群益剛補好了
+                        continue
+                if d == dt.date.today().isoformat() and os.path.exists(os.path.join(REC_DIR, d.replace("-", "") + "_backfill_" + c + ".jsonl")):
+                    i += 1
+                    continue
                 if d != cur:
                     if cur:
                         log(f"{cur} 完成，{day_n} 筆；流量剩 {(rem or 0) // 1048576} MB")

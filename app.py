@@ -111,6 +111,9 @@ def run_bf():
         bf_job.update(running=False, last=dt.datetime.now().isoformat(timespec="seconds"))
 
 
+sj_bf_day = [None]
+
+
 def scheduler():
     """App 開著的時候，每天到設定時間自動更新一次；晚上 7 點後抓籌碼（還沒抓齊就每 30 分鐘再試）"""
     done_today = None
@@ -135,6 +138,14 @@ def scheduler():
                     and not bf_job["running"] and _bf_args(p.get("bf_groups"))):
                 bf_job["day"] = now.date()
                 threading.Thread(target=run_bf, daemon=True).start()
+            if (now.weekday() < 5 and "13:46" <= hm < "23:50" and sj_bf_day[0] != now.date() and not bf_job["running"]
+                    and p.get("sinopac_api_key") and p.get("bf_groups")):   # 群益每日補抓跑完才叫永豐   # 永豐補抓過去逐筆：每天叫一次（已經在跑會自己結束）
+                sj_bf_day[0] = now.date()
+                import subprocess
+                import sys
+                pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+                subprocess.Popen([pyw if os.path.exists(pyw) else sys.executable, os.path.join(settings.BASE, "tools", "sj_backfill.py")],
+                                 cwd=settings.BASE, creationflags=0x08000000 | 0x00000008)
             if now.weekday() < 5 and hm < "23:50" and not chips_job["running"]:
                 st = None
                 # 晚上 7 點：三大法人＋分點；晚上 10 點：融資券＋借券（各自沒抓齊才每 30 分鐘再試）
