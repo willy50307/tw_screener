@@ -52,6 +52,16 @@ def _price(api, contract, fallback):
         return fallback
 
 
+def _send(api, c, o, label):
+    """一筆失敗不影響另一筆（證券、期貨分開審核）"""
+    try:
+        print(label + "：", api.place_order(c, o).status.status)
+    except Exception as e:
+        d = str(e)
+        hint = "（這個帳戶的 API 下單簽署還沒生效：到簽署中心確認已簽，簽完再等一下重跑）" if "sign" in d.lower() else ""
+        print(label + "：失敗", d[d.find("detail"):][:120] if "detail" in d else d[:160], hint)
+
+
 def order_test():
     import shioaji as sj
     api = _login(simulation=True)
@@ -61,8 +71,7 @@ def order_test():
                           price_type=sj.StockPriceType.LMT, order_type=sj.OrderType.ROD,
                           order_lot=sj.StockOrderLot.Common, order_cond=sj.StockOrderCond.Cash,
                           account=api.stock_account)
-        t = api.place_order(c, o)
-        print("證券模擬單（2890 買 1 張）：", t.status.status)
+        _send(api, c, o, "證券模擬單（2890 買 1 張）")
     else:
         print("沒有證券帳戶，略過證券下單測試")
     time.sleep(1.5)   # 文件：下單測試之間隔 1 秒以上
@@ -71,8 +80,7 @@ def order_test():
         o = sj.FuturesOrder(action=sj.Action.Buy, price=_price(api, c, 37000), quantity=1,
                             price_type=sj.FuturesPriceType.LMT, order_type=sj.OrderType.ROD,
                             octype=sj.FuturesOCType.Auto, account=api.futopt_account)
-        t = api.place_order(c, o)
-        print("期貨模擬單（台指近月 買 1 口）：", t.status.status)
+        _send(api, c, o, "期貨模擬單（台指近月 買 1 口）")
     else:
         print("沒有期貨帳戶（或沒簽期貨 API），略過期貨下單測試")
     print("狀態是 PendingSubmit / Submitted 就是成功；約 5 分鐘後用 check 看 signed")
