@@ -55,6 +55,10 @@ DEFAULTS = {
     "capital_enabled": False,
     "capital_id": "",
     "capital_pwd": "",
+    # 永豐 Shioaji API（選填；只收報價。補群益逐筆 10 檔上限、群益斷線時接手股票。金鑰只存在這台電腦的 data/settings.json）
+    "sinopac_enabled": False,
+    "sinopac_api_key": "",
+    "sinopac_secret": "",
     # 當沖神器竭盡燈號推播到 Discord（dcnotify.py；webhook 網址只存在這台電腦）
     "dc_on": False,
     "dc_webhook": "",

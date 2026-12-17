@@ -130,7 +130,7 @@ class _Events:
         if nSimulate:          # 試撮不算
             return
         code, k, _ = self._stock(sMarketNo, nIndex)
-        if not code:
+        if not code or sinopac.owns(code):   # 這檔現在由永豐供應，不重複寫
             return
         t = (_sec(nDate, nTimehms), nClose / k, nQty, nBid / k, nAsk / k, nTimemillismicros // 1000)
         _ticks.setdefault(code, []).append(t)
@@ -148,7 +148,7 @@ class _Events:
         if v[-1]:
             return
         code, k, _ = self._stock(sMarketNo, nStockIdx)
-        if not code:
+        if not code or sinopac.owns(code):
             return
         bid = [[v[i] / k, v[i + 1]] for i in range(0, 10, 2)]
         ask = [[v[i] / k, v[i + 1]] for i in range(12, 22, 2)]
@@ -293,7 +293,7 @@ def _run():
                         quote.SKQuoteLib_RequestStockList(3)
                 elif kind == "stocks":   # 只有一頁（固定帶 1），最多 100 檔，每次帶完整清單
                     rc["stocks"] = quote.SKQuoteLib_RequestStocks(1, ",".join(_all_want()))
-                elif kind == "ticks" and arg not in page:
+                elif kind == "ticks" and arg not in page and not sinopac.owns(arg):   # 永豐在供應的不重複訂
                     if len(page) >= MAX_TICKS:   # 滿了：退掉最久沒人要、而且不是四格看盤固定的那檔
                         # 2026-12-16：原本退「最早訂的」，看盤右邊的台指期（TX12）跟K線接今天用的 TX00 搶同一個名額，
                         # 每秒互踢一次；每次重訂都會把逐筆清掉、群益再從頭回補 → 台指期走勢、明細一直亂跳。
@@ -301,6 +301,7 @@ def _run():
                         now = time.time()
                         free = [c for c in page if c not in _pinned and (arg in _pinned or now - _req.get(c, 0) > REQ_HOLD)]   # 四格看盤要的優先
                         if not free:
+                            sinopac.take(arg)   # 群益 10 檔滿了：股票改由永豐接手（沒開永豐就等別檔沒人要）
                             continue
                         old = min(free, key=lambda c: _req.get(c, 0))
                         quote.SKQuoteLib_CancelRequestTicks(old)
@@ -374,6 +375,11 @@ def ready():
     return status["state"] == "ready"
 
 
+def ready_ticks(code=None):
+    """股票逐筆＋五檔拿得到嗎：群益或永豐任一個連上就算（永豐只供應股票）"""
+    return ready() or (sinopac.ready() and (code is None or code[:1].isdigit()))
+
+
 def subscribe(codes):
     """訂閱即時報價（最多 100 檔）"""
     new = set(codes) - _want
@@ -402,6 +408,12 @@ def subscribe_group(name, codes):
 
 def subscribe_ticks(code):
     _req[code] = time.time()
+    if sinopac.owns(code):
+        if sinopac.ready():
+            return            # 永豐在供應這檔
+        sinopac.drop(code)    # 永豐斷了：還給群益
+    elif not ready() and sinopac.take(code):
+        return                # 群益沒連上：永豐接手
     with _lock:
         _cmd.append(("ticks", code))
 
@@ -531,3 +543,6 @@ def recording(name):
     p = os.path.join(REC_DIR, os.path.basename(name) + ".jsonl")
     with open(p, encoding="utf-8") as f:
         return [json.loads(x) for x in f if x.strip()]
+
+
+import sinopac  # noqa: E402  放最後：sinopac 也 import capital

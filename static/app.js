@@ -300,7 +300,7 @@ $("btnSettings").onclick = () => {
     if (!el.name || !(el.name in p)) continue;
     if (el.type === "checkbox") el.checked = !!p[el.name]; else el.value = p[el.name];
   }
-  fetch("/api/capital").then(r => r.json()).then(c => $("capStatus").textContent = c.msg).catch(() => {});
+  fetch("/api/capital").then(r => r.json()).then(c => { $("capStatus").textContent = c.msg; if (c.sinopac) $("sjStatus").textContent = c.sinopac.msg + (Object.keys(c.sinopac.own).length ? `（接手 ${Object.keys(c.sinopac.own).length} 檔）` : ""); }).catch(() => {});
   dcLoad(p);
   $("dlg").showModal();
 };

@@ -138,8 +138,8 @@ def _step():
         _day = now.date()
         _seen.clear()
         _last.clear()
-    if not capital.ready():
-        status["msg"] = "群益 API 沒連線，算不了燈號"
+    if not capital.ready_ticks():
+        status["msg"] = "群益、永豐 API 都沒連線，算不了燈號"
         return
     want = [m for m in (p.get("dc_modes") or []) if m]
     board = [c for c in (p.get("rt_board") or []) if c]

@@ -164,6 +164,7 @@ class ChartView {
         `<span style="color:#ffd600">均價 ${fmt(vw[b[0]])}</span> <span class="k">(${b[4] >= vw[b[0]] ? "價在均價上" : "價在均價下"} ${fmt((b[4] / vw[b[0]] - 1) * 100)}%)</span>　` +
         `<span class="k">量</span> ${b[5].toLocaleString()}　<span class="k">累計</span> ${cum.toLocaleString()}張</div>` +
         (c.src === "capital" ? `<div class="k"><span class="src-tag cap">群益逐筆</span> 今天的 1 分K 由群益即時逐筆組成（含開盤／收盤集合競價）</div>`
+          : c.src === "sinopac" ? `<div class="k"><span class="src-tag cap">永豐逐筆</span> 今天的 1 分K 由永豐 Shioaji 即時逐筆組成（群益 10 檔滿了或沒連上時接手）</div>`
           : `<div class="k"><span class="src-tag">Yahoo</span> 1 分K 來自 Yahoo（約延遲 20 分鐘；開盤／收盤集合競價的量不在裡面）</div>`);
     };
     show(null);

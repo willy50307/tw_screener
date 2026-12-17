@@ -16,6 +16,7 @@ import ai
 import backtest
 import broker
 import capital
+import sinopac
 import market_brief
 import waves
 import wavelive
@@ -223,6 +224,8 @@ def state():
     p["ai_key"] = "********" if p.get("ai_key") else ""   # 不把金鑰傳到網頁
     p["finmind_token"] = "********" if p.get("finmind_token") else ""
     p["capital_pwd"] = "********" if p.get("capital_pwd") else ""
+    p["sinopac_api_key"] = "********" if p.get("sinopac_api_key") else ""   # 永豐金鑰不傳到網頁
+    p["sinopac_secret"] = "********" if p.get("sinopac_secret") else ""
     p["dc_webhook"] = "********" if p.get("dc_webhook") else ""
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "backfill_status.json"), encoding="utf-8") as f:
@@ -305,7 +308,7 @@ def live_get():
 def capital_status():
     return jsonify(**capital.status, ticks={c: len(t) for c, t in list(capital._ticks.items())}, quotes=len(capital._quotes),
                    rec=capital.record_status(), rc={k: str(v) for k, v in list(capital.rc.items())}, want=capital._all_want(),
-                   flist=len(capital._flist))
+                   flist=len(capital._flist), sinopac=sinopac.info())
 
 
 # ---------- 即時報價頁（自選股、四格看盤、錄影重播）----------
@@ -438,8 +441,8 @@ def rt_board():
     if codes != p.get("rt_board"):
         p["rt_board"] = codes
         settings.save(p)
-    if not capital.ready():
-        return jsonify(ready=False, msg=capital.status["msg"], rec=capital.record_status())
+    if not capital.ready_ticks():
+        return jsonify(ready=False, msg=capital.status["msg"] + "；" + sinopac.status["msg"], rec=capital.record_status())
     capital.pin(sum((codes[g * n:g * n + n] for g in [(grp + k) % ng for k in range(ng)]), []))   # 正在看的那組先訂，再來下一組
     capital.subscribe([c for c in codes if c])
     names = _names_of([c for c in codes if c])
@@ -464,7 +467,7 @@ def rt_board():
 def rt_record():
     body = request.get_json() or {}
     if body.get("on"):
-        if not capital.ready():
+        if not capital.ready_ticks():
             return jsonify(error="群益沒有連線，不能錄")
         return jsonify(name=capital.record_start(body.get("codes", [])))
     capital.record_stop()
@@ -643,9 +646,9 @@ def fut_hist():
 @app.get("/api/fut/pane")
 def fut_pane():
     sym, name = request.args.get("sym", ""), request.args.get("name", "")
-    if not capital.ready():
-        return jsonify(ready=False, msg=capital.status["msg"])
-    c = request.args.get("code")   # code = 直接給群益代碼（股票代號，或期貨 TX00 近月）
+    c = request.args.get("code")
+    if not capital.ready() and not (c and capital.ready_ticks(c)):   # 股票：群益沒連上時永豐也行
+        return jsonify(ready=False, msg=capital.status["msg"])   # code = 直接給群益代碼（股票代號，或期貨 TX00 近月）
     if c and not name:
         name = _names_of([c]).get(c, "")
     if not c and not capital._flist:
@@ -671,8 +674,10 @@ def save_settings():
     body = request.get_json() or {}
     cap = ("capital_enabled", "capital_id", "capital_pwd")
     cap_old = [p.get(k) for k in cap]
+    sj = ("sinopac_enabled", "sinopac_api_key", "sinopac_secret")
+    sj_old = [p.get(k) for k in sj]
     for k, v in body.items():
-        if k in ("ai_key", "finmind_token", "capital_pwd", "dc_webhook") and v == "********":
+        if k in ("ai_key", "finmind_token", "capital_pwd", "dc_webhook", "sinopac_api_key", "sinopac_secret") and v == "********":
             continue
         if k in settings.DEFAULTS:
             p[k] = v
@@ -681,7 +686,9 @@ def save_settings():
         chips._cache.clear()
     if [p.get(k) for k in cap] != cap_old:   # 帳號或開關改了 → 重新登入群益
         capital.start()
-    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days", "dc_on", "dc_webhook", "dc_modes", "dc_cool", "dc_sell", "dc_tx_filter", "dc_replay"} - set(cap):   # 只改這些不用重新選股
+    if [p.get(k) for k in sj] != sj_old:     # 永豐金鑰或開關改了 → 重新登入永豐
+        sinopac.start()
+    if set(body) - {"pages", "ai_key", "finmind_token", "ai_model", "bt_capital", "bt_fees", "dt_branches", "chips_time", "chips_margin_time", "fut_time", "mf_days", "dc_on", "dc_webhook", "dc_modes", "dc_cool", "dc_sell", "dc_tx_filter", "dc_replay"} - set(cap) - set(sj):   # 只改這些不用重新選股
         engine.screen()
     return jsonify(ok=True)
 
@@ -1498,6 +1505,7 @@ threading.Thread(target=startup, daemon=True).start()
 threading.Thread(target=scheduler, daemon=True).start()
 dcnotify.start(_names_of)   # 當沖神器竭盡燈號推播到 Discord（設定頁開關）
 capital.start()
+sinopac.start()   # 永豐 Shioaji：補群益不夠的股票逐筆（只收報價）
 
 if __name__ == "__main__":
     app.run(host=os.environ.get("HOST", "127.0.0.1"), port=PORT, threaded=True)

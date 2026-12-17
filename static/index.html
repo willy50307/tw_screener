@@ -267,6 +267,13 @@
       <div class="k" style="grid-column:1/-1">目前狀態：<b id="capStatus">—</b></div>
       <div class="k" style="grid-column:1/-1">需要先在群益官網申請 API 權限、安裝 SKCOM 元件，並在這台電腦匯入憑證。</div>
     </fieldset>
+    <fieldset><legend>永豐 Shioaji API（選填，只收報價不下單）</legend>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="sinopac_enabled"> 啟用永豐報價（群益逐筆 10 檔滿了、或群益沒連上時，股票改由永豐接手）</label>
+      <label>API Key（只存在這台電腦）<input type="password" name="sinopac_api_key" autocomplete="off"></label>
+      <label>Secret Key（只存在這台電腦）<input type="password" name="sinopac_secret" autocomplete="new-password"></label>
+      <div class="k" style="grid-column:1/-1">目前狀態：<b id="sjStatus">—</b></div>
+      <div class="k" style="grid-column:1/-1">金鑰建議只勾「行情／資料」＋「正式環境」。看報價不需要 CA 憑證，選股王不會讀憑證。</div>
+    </fieldset>
     <fieldset><legend>竭盡燈號推播到手機（Discord）</legend>
       <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="dc_on"> 開啟：四格看盤那幾檔亮「買盤竭盡」就推到 Discord（不用開著即時報價頁，選股王開著＋群益連線就好）</label>
       <label style="grid-column:1/-1">Discord webhook 網址（只存在這台電腦）<input type="password" name="dc_webhook" autocomplete="off" placeholder="https://discord.com/api/webhooks/..."></label>

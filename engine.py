@@ -498,7 +498,7 @@ class Engine:
             out["error"] = "指數／期貨沒有走勢圖，請看 5分K"
             return out
         src, err = intraday.get(code, self.names[code][1], "1")
-        out["src"] = "capital" if intraday.capital.ready() and intraday.capital._ticks.get(code) else "yahoo"
+        out["src"] = ("sinopac" if intraday.capital.sinopac.owns(code) else "capital") if intraday.capital.ready_ticks(code) and intraday.capital._ticks.get(code) else "yahoo"
         if src is None or not len(src):
             out["error"] = err or "抓不到 1 分K（Yahoo 只有最近 7 天）"
             return out

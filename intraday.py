@@ -48,7 +48,7 @@ def get(code, market, tf):
             _last[key] = time.time()
         except Exception as e:
             err = str(e)
-    if tf == "1" and capital.ready():   # 有登入群益：今天的 1 分K 用群益逐筆組，蓋掉 Yahoo 的（Yahoo 會延遲、偶爾缺分鐘）
+    if tf == "1" and capital.ready_ticks(code):   # 群益或永豐   # 有登入群益：今天的 1 分K 用群益逐筆組，蓋掉 Yahoo 的（Yahoo 會延遲、偶爾缺分鐘）
         b = capital.bars_1m(code)
         if len(b):
             with _lock:

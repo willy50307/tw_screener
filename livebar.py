@@ -123,7 +123,7 @@ def merge_fut(src, code, tf):
 def merge_intra(src, code, tf):
     """5／60 分K：今天的部分用群益逐筆組的 1 分K 重新合成（Yahoo 會延遲約 20 分鐘）。沒登入群益就原樣回傳。
     回傳 (DataFrame, 有沒有換成群益)"""
-    if not capital.ready() or not code[:1].isdigit() or not active():
+    if not capital.ready_ticks(code) or not code[:1].isdigit() or not active():
         return src, False
     b = capital.bars_1m(code)   # 會訂這檔的逐筆（滿 10 檔就退掉最早訂、不是五格看盤固定的那檔）
     if b is None or not len(b):
