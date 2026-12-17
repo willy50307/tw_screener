@@ -1,5 +1,5 @@
 """永豐 Shioaji 補抓過去的逐筆 → 錄影重播檔（data/recordings/<日期>_backfill_<代號>.jsonl，格式同 backfill_ticks.py）。
-名單 = 設定裡的每日補抓族群（bf_groups）。從指定日期往回抓到 2020-03-02，已經有的檔案跳過（可以隨時中斷、重跑接著抓）。
+名單 = 設定裡的每日補抓族群（bf_groups）。從指定日期往回抓到 2025-04-01，已經有的檔案跳過（可以隨時中斷、重跑接著抓）。
 - 只收報價，不下單。金鑰從 data/settings.json 讀，不印出。
 - 盤中（平日 08:30~13:45）不抓：永豐盤中 ticks 只能查 10 次，留給選股王。
 - 每天流量 500MB（08:00 歸零）：剩不到 RESERVE 就結束；選股王每天群益補抓跑完後會再叫一次，接著抓。
@@ -18,7 +18,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import settings  # noqa: E402
 
-FIRST = "2020-03-02"          # 永豐歷史逐筆最早
+FIRST = "2025-04-01"          # 補抓最早到這天（永豐歷史逐筆最早 2020-03-02）
 RESERVE = 25 * 1024 * 1024    # 流量留 25MB 給選股王盤中用
 REC_DIR = os.path.join(settings.BASE, "data", "recordings")
 LOG = os.path.join(settings.BASE, "data", "CapitalLog", "backfill", "sj_backfill.log")
