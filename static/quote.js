@@ -8,7 +8,7 @@ let qSub = (() => { const u = new URLSearchParams(location.search).get("sub"); i
   try { return localStorage.getItem("qSub") || "watch"; } catch(e) { return "watch"; } })();
 const Q_N = 4, Q_GRPS = 10, Q_SLOTS = Q_N * Q_GRPS;   // 每組 4 格，A~J 十組共 40 格（12/17 有永豐後從 5 組加到 10 組；群益訂 8 檔、其餘永豐接手）
 const Q_REP_MIN = Q_N * 2;   // 錄影重播至少顯示 A、B 兩組按鈕（重播的組數 = 勾幾檔 ÷ 4）
-// 12/17 起固定分工：A、B 組 8 檔用群益（逐筆＋五檔最多 10 檔），C~J 組用永豐；群益沒連上時全部永豐
+// 12/17 起固定分工：A 組 4 檔用群益，B~J 組用永豐，群益剩 6 檔留給期貨／指數；沒開永豐時照舊輪流（群益 8 檔）
 const Q_TK = 300;                   // 即時明細最多顯示幾筆（可以往上捲看更早的）
 let qTimer = null, qCharts = Array(Q_N).fill(null);
 let qRep = null;   // 重播：{name, meta, events, t0, t1, t, playing, speed}

@@ -35,6 +35,7 @@ _want = set()           # 要訂即時報價的股票（最多 100）
 _groups = {}            # 會整組換掉的報價訂閱（例如期貨看盤：name -> set）；跟 _want 合起來最多 100
 _pinned = []            # 「即時報價」四格看盤固定訂的逐筆（不會被走勢圖擠掉）
 _req = {}               # code -> 最近一次有人要這檔逐筆的時間（看盤右邊那格、K線接今天的分K 每 1~3 秒會再要一次）
+BOARD_CAP = 4           # 有永豐時四格看盤只有 A 組 4 檔用群益，剩下 6 個名額留給期貨／指數（12/17 期貨亂跳）
 REQ_HOLD = 15           # 15 秒內還有人在要的逐筆不退訂：兩個畫面搶最後一個名額時不會互踢
 rc = {}                 # 最近一次訂閱的回傳值（代號或 "stocks" -> 回傳）
 _flist = {}             # 期貨商品檔：期交所代碼（TXFK6）-> 群益代碼（TX00…），連上後抓一次
@@ -299,11 +300,12 @@ def _run():
                         # 每秒互踢一次；每次重訂都會把逐筆清掉、群益再從頭回補 → 台指期走勢、明細一直亂跳。
                         # 改成 15 秒內還有人在要的都不退；真的沒空位就先不訂，等別檔沒人要了再說
                         now = time.time()
-                        free = [c for c in page if c not in _pinned and (arg in _pinned or now - _req.get(c, 0) > REQ_HOLD)]   # 四格看盤要的優先
+                        free = [c for c in page if c not in _pinned and (sinopac.owns(c) or arg in _pinned or now - _req.get(c, 0) > REQ_HOLD)]   # 四格看盤要的優先；已經改由永豐供應的先退
+                        free.sort(key=lambda c: (not sinopac.owns(c), _req.get(c, 0)))
                         if not free:
                             sinopac.take(arg)   # 群益 10 檔滿了：股票改由永豐接手（沒開永豐就等別檔沒人要）
                             continue
-                        old = min(free, key=lambda c: _req.get(c, 0))
+                        old = free[0]
                         quote.SKQuoteLib_CancelRequestTicks(old)
                         n = page.pop(old)
                     else:
@@ -412,22 +414,23 @@ def subscribe_ticks(code):
         if sinopac.ready():
             return            # 永豐在供應這檔
         sinopac.drop(code)    # 永豐斷了：還給群益
-    elif not ready() and sinopac.take(code):
-        return                # 群益沒連上：永豐接手
+    elif (not ready() or code not in _pinned) and sinopac.take(code):
+        return                # 群益沒連上、或不是四格看盤 A 組的股票：永豐接手（群益名額留給 A 組＋期貨／指數）
     with _lock:
         _cmd.append(("ticks", code))
 
 
 def pin(codes):
-    """四格看盤：codes 照格子位置。前 MAX_TICKS-2 格（A、B 組 8 檔）固定用群益，留兩個名額給看盤右邊那格、K線接今天的 TX00；
-    後面的（C~J 組）直接給永豐。沒開永豐時 app.py 只傳正在看的組＋下一組進來"""
-    codes = list(codes)   # 照格子位置：前 8 格（A、B 組）群益，就算有空格也不往後遞補
-    _pinned[:] = [c for c in codes[:MAX_TICKS - 2] if c]
+    """四格看盤：codes 照格子位置。有永豐時只有 A 組 4 檔用群益（其他股票全部永豐），群益剩 6 個名額給期貨／指數；
+    沒開永豐時跟以前一樣：app.py 只傳正在看的組＋下一組進來，群益訂 8 檔"""
+    codes = list(codes)   # 照格子位置：A 組 4 格群益，就算有空格也不往後遞補
+    cap_n = BOARD_CAP if sinopac.ready() else MAX_TICKS - 2
+    _pinned[:] = [c for c in codes[:cap_n] if c]
     for c in _pinned:
         if ready() and sinopac.owns(c):   # 之前群益沒連上時被永豐接走的：還給群益
             sinopac.give_back(c)
         subscribe_ticks(c)
-    for c in [c for c in codes[MAX_TICKS - 2:] if c]:   # 其他組（12/17 看盤加到 10 組）：群益名額留給走勢圖／TX00，直接給永豐；沒開永豐就跟以前一樣不訂
+    for c in [c for c in codes[cap_n:] if c]:   # 其他組（12/17 看盤加到 10 組）：群益名額留給走勢圖／TX00，直接給永豐；沒開永豐就跟以前一樣不訂
         _req[c] = time.time()
         if c not in _pinned and c[:1].isdigit():
             sinopac.take(c)

@@ -455,7 +455,7 @@ def rt_board():
     if not capital.ready_ticks():
         return jsonify(ready=False, msg=capital.status["msg"] + "；" + sinopac.status["msg"], rec=capital.record_status())
     if sinopac.ready():
-        capital.pin(codes)   # 固定分工（12/17）：A、B 組 8 檔用群益，C~J 組用永豐，切組不換來源
+        capital.pin(codes)   # 固定分工（12/17）：A 組 4 檔用群益，其他組用永豐，群益剩的名額留給期貨
     else:                    # 沒開永豐：跟以前一樣，正在看的那組先訂，再來下一組（群益 8 檔）
         capital.pin(sum((codes[g * n:g * n + n] for g in [(grp + k) % ng for k in range(ng)]), [])[:capital.MAX_TICKS - 2])
     capital.subscribe([c for c in codes if c])
