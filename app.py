@@ -493,6 +493,21 @@ def rt_recordings():
     return jsonify(capital.recordings())
 
 
+@app.get("/api/rt/taiex_updown")
+def rt_taiex_updown():
+    """選錄影日期前的小燈：那天日盤加權指數收紅(收盤>昨收)=1、收黑=-1、平盤=0；key = YYYYMMDD"""
+    con = connect()
+    try:
+        rows = con.execute("SELECT date, close FROM taiex_k ORDER BY date DESC LIMIT 800").fetchall()
+    finally:
+        con.close()
+    rows = [(str(d).replace("-", "")[:8], c) for d, c in reversed(rows) if c]
+    out = {}
+    for (_, pc), (d, c) in zip(rows, rows[1:]):
+        out[d] = 1 if c > pc else -1 if c < pc else 0
+    return jsonify(out)
+
+
 @app.route("/api/rt/bf", methods=["GET", "POST"])
 def rt_bf():
     """每日補抓設定：族群清單（一行「族群=代號,代號」）、時間、開關；run=1 立刻補"""

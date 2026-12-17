@@ -442,6 +442,7 @@ async function qRecToggle(){
 // 族群 = 那天每段正式錄影（看盤錄的那幾檔，叫「當日關注」）＋補抓時指定的族群（tools/backfill_ticks.py 族群=代號,代號；沒指定歸「補抓」）
 // 同一檔同一天有好幾段時，用正式錄影（有五檔）優先，其次補抓檔（只有逐筆）
 let qrList = [], qrDay = "", qrGrpK = "", qrPick = [];
+let qrUD = {};   // 日期 → 那天日盤加權指數 1 收紅 / -1 收黑 / 0 平盤（taiex_k）
 const qrDayOf = n => n.slice(0, 8);
 const qrMD = d => `${d.slice(4, 6)}/${d.slice(6, 8)}`;
 const qrIsBf = r => r.name.includes("_backfill_");                 // 群益補抓：只有逐筆
@@ -468,6 +469,7 @@ function qrGroups(day){   // [{k, name, codes}]：正式錄影一段一組（照
 }
 async function qReplayList(){
   qrList = await api("/api/rt/recordings");
+  try { qrUD = await api("/api/rt/taiex_updown") || {}; } catch(e) { qrUD = {}; }
   // 選錄影、播放、倍速、時間軸、組別全部放在最上面那列（跟標題同一列），下面整個高度給四格
   $("qHeadCtl").innerHTML = `<div class="qr-ctl"><span class="qr-pick-wrap"><button class="btn ghost" id="qrPickBtn" title="選日期、勾股票">📁 選錄影 ▾</button>
       <div class="qr-pick" id="qrPick"></div></span>
@@ -489,6 +491,13 @@ async function qReplayList(){
   qrPick = qrIsGrp(first) ? (qrGroups(qrDay)[0] || {codes: []}).codes.slice(0, Q_SLOTS) : (first.slots || first.codes).filter(Boolean);
   qRepLoadPick();
 }
+// 日期前的小燈：大盤收紅＝紅燈、收黑＝綠燈、平盤＝灰燈、還沒收盤資料＝不顯示
+function qrUDDot(d){
+  const v = qrUD[d];
+  if (v === undefined) return "";
+  const [c, t] = v > 0 ? ["#e53935", "大盤收紅"] : v < 0 ? ["#1e9e3e", "大盤收黑"] : ["#999", "大盤平盤"];
+  return `<span title="${t}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c};margin-right:4px;vertical-align:middle"></span>`;
+}
 function qrPickDraw(){
   const days = [...new Set(qrList.map(r => qrDayOf(r.name)))].sort().reverse();
   if (!qrDay) qrDay = days[0];
@@ -498,7 +507,7 @@ function qrPickDraw(){
   const nPick = g => g.codes.filter(c => qrPick.includes(c)).length;
   const dCnt = d => Object.keys(qrStocks(d)).length;
   const sc = $("qrPick").querySelector(".qr-days"), top = sc ? sc.scrollTop : 0;
-  $("qrPick").innerHTML = `<div class="qr-days">${days.map(d => `<div class="qr-day ${d === qrDay ? "on" : ""}" data-d="${d}">📁 ${qrMD(d)} <span class="k">${dCnt(d)} 檔</span></div>`).join("")}</div>
+  $("qrPick").innerHTML = `<div class="qr-days">${days.map(d => `<div class="qr-day ${d === qrDay ? "on" : ""}" data-d="${d}">${qrUDDot(d)}📁 ${qrMD(d)} <span class="k">${dCnt(d)} 檔</span></div>`).join("")}</div>
     <div class="qr-days qr-grps">${gs.map(g => `<div class="qr-day ${g.k === qrGrpK ? "on" : ""}" data-g="${g.k}">${g.name} <span class="k">${nPick(g) ? `<b class="qr-slot">${nPick(g)}</b>／` : ""}${g.codes.length}</span></div>`).join("") || `<div class="k" style="padding:6px 10px">沒有族群</div>`}</div>
     <div class="qr-right">
       <div class="qr-segs"><b>${G.name || ""}</b><button class="btn ghost" id="qrAll">勾這組全部</button><button class="btn ghost" id="qrGNone">取消這組</button><button class="btn ghost" id="qrNone">全部清除</button></div>
