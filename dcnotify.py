@@ -146,8 +146,9 @@ def _step():
     if not want or not board:
         status["msg"] = "沒有勾模式" if not want else "四格看盤沒有填股票"
         return
-    if not capital._pinned:   # 還沒開過四格看盤：自己訂前 8 檔的逐筆
-        capital.pin(board)
+    if not capital._pinned:   # 還沒開過四格看盤：自己訂前 8 檔的逐筆（其他的給永豐）
+        capital.pin(p.get("rt_board") or [])   # 照格子位置：A、B 組群益、其他永豐
+    capital.touch(board)
     capital.subscribe(board)
     codes = [c for c in dict.fromkeys(board) if capital._ticks.get(c)]
     status["codes"] = codes

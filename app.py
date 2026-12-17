@@ -442,7 +442,7 @@ def _est_vol(total):
 def rt_board():
     """四格看盤：A~E 五組共 20 格，只回傳正在看的那組（grp=0~4，每組 4 格）的五檔、最近逐筆、1 分K、估計量、本益比。
     群益逐筆＋五檔最多 10 檔：正在看的那組先訂，再來下一組（capital.pin 最多 9 檔）"""
-    n, ng = 4, 5
+    n, ng = 4, 10   # A~J 十組（12/17 加永豐後從 5 組加到 10 組）
     codes = ([c.strip() for c in request.args.get("codes", "").split(",")] + [""] * n * ng)[:n * ng]
     try:
         grp = min(ng - 1, max(0, int(request.args.get("grp", 0))))
@@ -454,7 +454,10 @@ def rt_board():
         settings.save(p)
     if not capital.ready_ticks():
         return jsonify(ready=False, msg=capital.status["msg"] + "；" + sinopac.status["msg"], rec=capital.record_status())
-    capital.pin(sum((codes[g * n:g * n + n] for g in [(grp + k) % ng for k in range(ng)]), []))   # 正在看的那組先訂，再來下一組
+    if sinopac.ready():
+        capital.pin(codes)   # 固定分工（12/17）：A、B 組 8 檔用群益，C~J 組用永豐，切組不換來源
+    else:                    # 沒開永豐：跟以前一樣，正在看的那組先訂，再來下一組（群益 8 檔）
+        capital.pin(sum((codes[g * n:g * n + n] for g in [(grp + k) % ng for k in range(ng)]), [])[:capital.MAX_TICKS - 2])
     capital.subscribe([c for c in codes if c])
     names = _names_of([c for c in codes if c])
     out = []

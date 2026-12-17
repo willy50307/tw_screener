@@ -6,9 +6,9 @@ const Q_SUBS = [["watch", "⭐ 自選股", "存關注的股票，看即時報價
                 ["replay", "⏯ 錄影重播", "盤後重播錄下來的四格看盤"]];
 let qSub = (() => { const u = new URLSearchParams(location.search).get("sub"); if (u) return u;
   try { return localStorage.getItem("qSub") || "watch"; } catch(e) { return "watch"; } })();
-const Q_N = 4, Q_GRPS = 5, Q_SLOTS = Q_N * Q_GRPS;   // 每組 4 格，A~E 五組共 20 格（2026-12-15 加 C、D、E）
+const Q_N = 4, Q_GRPS = 10, Q_SLOTS = Q_N * Q_GRPS;   // 每組 4 格，A~J 十組共 40 格（12/17 有永豐後從 5 組加到 10 組；群益訂 8 檔、其餘永豐接手）
 const Q_REP_MIN = Q_N * 2;   // 錄影重播至少顯示 A、B 兩組按鈕（重播的組數 = 勾幾檔 ÷ 4）
-// 群益逐筆＋五檔最多 10 檔：正在看的那組 + 下一組（共 8 檔）固定訂；切到別組時那組從群益回補今天的逐筆
+// 12/17 起固定分工：A、B 組 8 檔用群益（逐筆＋五檔最多 10 檔），C~J 組用永豐；群益沒連上時全部永豐
 const Q_TK = 300;                   // 即時明細最多顯示幾筆（可以往上捲看更早的）
 let qTimer = null, qCharts = Array(Q_N).fill(null);
 let qRep = null;   // 重播：{name, meta, events, t0, t1, t, playing, speed}
@@ -114,7 +114,7 @@ let qGrp = (() => { try { return Math.min(Q_GRPS - 1, +localStorage.getItem("qGr
 
 // A／B 組切換按鈕：每組顯示裡面的股票代號
 function qGrpHTML(slots, cur, id){
-  const ng = Math.max(2, Math.ceil(slots.length / Q_N));   // 看盤固定 A~E 五組；重播看選幾檔，每 4 檔一組（A、B、C、D…）
+  const ng = Math.max(2, Math.ceil(slots.length / Q_N));   // 看盤固定 A~J 十組；重播看選幾檔，每 4 檔一組（A、B、C、D…）
   return `<div class="q-grp" id="${id}">` + [...Array(ng).keys()].map(g => {
     const cs = slots.slice(g * Q_N, g * Q_N + Q_N).filter(Boolean);
     return `<button class="btn ${g === cur ? "" : "ghost"}" data-g="${g}" title="${cs.join("、")}">${String.fromCharCode(65 + g)} 組 <span class="k">${cs.join("、") || "（空）"}</span></button>`;

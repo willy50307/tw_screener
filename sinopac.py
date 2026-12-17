@@ -28,6 +28,7 @@ LOGIN_FAIL_WAIT = 300   # 登入失敗後隔多久再試（login 每天上限 10
 status = {"state": "off", "msg": "未啟用"}   # off / connecting / ready / error
 _own = {}           # 永豐接手的股票：code -> 接手時間
 _pending = []       # 等 _run 去訂閱的股票
+_unsub = []         # 等 _run 去退訂的股票（還給群益）
 _contract = {}      # code -> Contract
 _ref = {}           # code -> (參考價, 昨量)
 _ba = {}            # code -> (買1, 賣1)，逐筆分內外盤用
@@ -70,6 +71,13 @@ def drop(code):
     """永豐斷線時：把這檔還給群益（還沒退訂的由 _run 重新登入時整批清掉）"""
     with _lock:
         _own.pop(code, None)
+
+
+def give_back(code):
+    """群益要接回這檔（四格看盤 A、B 組固定用群益）：馬上不再寫，_run 去退訂"""
+    with _lock:
+        if _own.pop(code, None) is not None:
+            _unsub.append(code)
 
 
 def _sec(d):
@@ -265,6 +273,12 @@ def _run():
             with _lock:
                 todo = list(dict.fromkeys(_pending))
                 _pending.clear()
+            with _lock:
+                back = list(_unsub)
+                _unsub.clear()
+            for code in back:
+                if code not in _own:
+                    _unsubscribe(code)
             for code in todo:
                 if code in _own:
                     try:

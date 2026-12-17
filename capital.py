@@ -419,10 +419,25 @@ def subscribe_ticks(code):
 
 
 def pin(codes):
-    """四格看盤：固定訂這幾檔的逐筆＋五檔（最多 MAX_TICKS-2 檔＝正在看的組＋下一組，留兩個給看盤右邊那格、K線接今天的 TX00）"""
-    _pinned[:] = [c for c in codes if c][:MAX_TICKS - 2]
+    """四格看盤：codes 照格子位置。前 MAX_TICKS-2 格（A、B 組 8 檔）固定用群益，留兩個名額給看盤右邊那格、K線接今天的 TX00；
+    後面的（C~J 組）直接給永豐。沒開永豐時 app.py 只傳正在看的組＋下一組進來"""
+    codes = list(codes)   # 照格子位置：前 8 格（A、B 組）群益，就算有空格也不往後遞補
+    _pinned[:] = [c for c in codes[:MAX_TICKS - 2] if c]
     for c in _pinned:
+        if ready() and sinopac.owns(c):   # 之前群益沒連上時被永豐接走的：還給群益
+            sinopac.give_back(c)
         subscribe_ticks(c)
+    for c in [c for c in codes[MAX_TICKS - 2:] if c]:   # 其他組（12/17 看盤加到 10 組）：群益名額留給走勢圖／TX00，直接給永豐；沒開永豐就跟以前一樣不訂
+        _req[c] = time.time()
+        if c not in _pinned and c[:1].isdigit():
+            sinopac.take(c)
+
+
+def touch(codes):
+    """看盤頁沒開時（Discord 推播在跑）：讓永豐接手的股票不會因為沒人要被退訂"""
+    for c in codes:
+        if c and sinopac.owns(c):
+            _req[c] = time.time()
 
 
 def quotes(codes):
@@ -499,7 +514,7 @@ def record_start(codes):
     os.makedirs(REC_DIR, exist_ok=True)
     name = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     f = open(os.path.join(REC_DIR, name + ".jsonl"), "w", encoding="utf-8", buffering=1)   # 一行寫一次，當掉也不會掉資料
-    slots = [c or "" for c in codes][:10]   # 保留格子位置（A 組 0~4、B 組 5~9），重播才知道哪檔在哪格
+    slots = [c or "" for c in codes][:40]   # 保留格子位置（每 4 格一組 A~J），重播才知道哪檔在哪格
     codes = [c for c in slots if c]
     f.write(json.dumps({"k": "meta", "codes": codes, "slots": slots, "names": {c: _names.get(c, "") for c in codes},
                         "ref": {c: (_quotes.get(c) or {}).get("y") for c in codes}, "t": _now_sec()}, ensure_ascii=False) + "\n")
