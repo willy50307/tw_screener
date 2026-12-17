@@ -360,6 +360,23 @@ $("btnCapital").onclick = async () => {
   setTimeout(refreshCapital, 500);
 };
 refreshCapital();
+// 永豐 API 開關（顏色同群益）；接手幾檔顯示在按鈕上
+async function refreshSinopac(){
+  try {
+    const c = (await api("/api/capital")).sinopac || {state: "off", msg: "未啟用", own: {}}, b = $("btnSinopac"), n = Object.keys(c.own || {}).length;
+    b.className = "btn ghost cap-btn " + c.state;
+    $("sjLabel").textContent = "永豐 API：" + ({ready: "已連線", connecting: "連線中…", error: "錯誤", off: "關"}[c.state] || c.state) + (n ? `（${n} 檔）` : "");
+    b.title = c.msg + (n ? `，接手 ${n} 檔：${Object.keys(c.own).join("、")}` : "") + "（點一下切換開／關）";
+    setTimeout(refreshSinopac, c.state === "connecting" ? 2000 : 15000);
+  } catch(e) { setTimeout(refreshSinopac, 5000); }
+}
+$("btnSinopac").onclick = async () => {
+  const s = await api("/api/state"), on = !s.settings.sinopac_enabled;
+  if (on && (!s.settings.sinopac_api_key || !s.settings.sinopac_secret)) { alert("請先在「⚙ 設定」填永豐 API Key 和 Secret Key"); $("btnSettings").click(); return; }
+  await post("/api/settings", {sinopac_enabled: on});
+  setTimeout(refreshSinopac, 500);
+};
+refreshSinopac();
 $("btnUpdate").onclick = async () => { await post("/api/update"); setTimeout(refreshState, 300); if (window.waveLiveRefresh) window.waveLiveRefresh(); };   // 在波浪頁按：順便抓夜盤走勢重新分析細浪
 document.addEventListener("keydown", e => {
   if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || document.activeElement.tagName === "INPUT" || $("dlg").open) return;
